@@ -128,7 +128,10 @@ class DesktopSession with WindowListener, TrayListener {
       await _pending;
       await trayManager.destroy().timeout(const Duration(seconds: 2));
     } finally {
-      await windowManager.destroy();
+      // Let WM_CLOSE / GTK delete-event tear down the native host while
+      // the engine and its plugin callbacks are still alive.
+      await windowManager.setPreventClose(false);
+      await windowManager.close();
     }
   }
 
