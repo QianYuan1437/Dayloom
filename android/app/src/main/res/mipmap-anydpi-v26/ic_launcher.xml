@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/dayloom_green" />
+    <foreground>
+        <inset android:drawable="@drawable/dayloom_mark" android:inset="14%" />
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/dayloom_mark" android:inset="14%" />
+    </monochrome>
+</adaptive-icon>

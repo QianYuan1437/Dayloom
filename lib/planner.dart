@@ -1,0 +1,223 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'entry.dart';
+import 'oss.dart';
+
+typedef RowData = Map<String, dynamic>;
+typedef Exchange =
+    Future<List<RowData>> Function(OssConfig, String, List<RowData>);
+
+class Planner extends ChangeNotifier {
+  Planner({this.directory, this.exchange});
+  final Directory? directory;
+  final Exchange? exchange;
+  final _vault = const FlutterSecureStorage(
+    wOptions: WindowsOptions(useBackwardCompatibility: false),
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+  static const _key = 'dayloom_oss_v1';
+  String device = uniqueId();
+  Map<String, Entry> _items = {};
+  List<Entry> _entries = [];
+  List<Entry> get entries => _entries;
+  ThemeMode mode = ThemeMode.system;
+  bool automatic = true, busy = false, pending = false;
+  OssConfig? config;
+  String? syncError, storageError;
+  DateTime? lastSync;
+  int _generation = 0;
+  Timer? _debounce, _periodic;
+  RandomAccessFile? _lock;
+
+  File get _file => File('${directory!.path}/planner.json');
+  Future<void> load() async {
+    final dir = directory!;
+    await dir.create(recursive: true);
+    _lock = await File('${dir.path}/planner.lock').open(mode: FileMode.append);
+    await _lock!.lock(FileLock.exclusive);
+    if (await _file.exists()) {
+      final json = jsonDecode(await _file.readAsString()) as RowData;
+      if (json['version'] != 1) {
+        throw const FormatException();
+      }
+      device = json['device'] as String;
+      mode = ThemeMode.values.byName(json['theme']);
+      automatic = json['auto'] as bool;
+      pending = json['pending'] as bool;
+      lastSync = DateTime.tryParse(json['last'] ?? '');
+      _replace((json['entries'] as List).cast<RowData>().map(Entry.fromJson));
+    }
+  }
+
+  Future<void> connect() async {
+    try {
+      final raw = await _vault.read(key: _key);
+      if (raw != null) {
+        final c = jsonDecode(raw);
+        config = OssConfig(
+          region: c['region'],
+          bucket: c['bucket'],
+          prefix: c['prefix'],
+          accessKeyId: c['key'],
+          accessKeySecret: c['secret'],
+        );
+      }
+    } catch (_) {
+      syncError = '无法读取安全存储，请解锁系统密钥环后重新打开应用。';
+    }
+    _periodic = Timer.periodic(const Duration(minutes: 5), (_) => refresh());
+    notifyListeners();
+    refresh();
+  }
+
+  void refresh() {
+    if (automatic && config != null) {
+      unawaited(sync());
+    }
+  }
+
+  Future<bool> configure(OssConfig? c) async {
+    if (busy) {
+      return false;
+    }
+    busy = true;
+    notifyListeners();
+    try {
+      if (c == null) {
+        await _vault.delete(key: _key);
+      } else {
+        await _vault.write(
+          key: _key,
+          value: jsonEncode({
+            'region': c.region,
+            'bucket': c.bucket,
+            'prefix': c.prefix,
+            'key': c.accessKeyId,
+            'secret': c.accessKeySecret,
+          }),
+        );
+      }
+      config = c;
+      lastSync = null;
+      pending = true;
+      syncError = null;
+      _save();
+      return true;
+    } catch (_) {
+      syncError = '写入安全存储失败，请检查系统密钥环。';
+      return false;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  void _replace(Iterable<Entry> data) {
+    _items = {for (final e in data) e.id: e};
+    _entries = _items.values.where((e) => !e.deleted).toList()
+      ..sort(Entry.compare);
+  }
+
+  void put(Iterable<Entry> batch) {
+    final changes = <Entry>[];
+    for (final e in batch) {
+      final stamp = max(
+        DateTime.now().microsecondsSinceEpoch,
+        (_items[e.id]?.modified ?? 0) + 1,
+      );
+      changes.add(e.change(modified: stamp));
+    }
+    _replace([..._items.values, ...changes]);
+    _generation++;
+    pending = true;
+    _save();
+    if (automatic && config != null) {
+      _schedule();
+    }
+  }
+
+  void _schedule() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(seconds: 2), refresh);
+  }
+
+  void preferences({ThemeMode? theme, bool? auto}) {
+    mode = theme ?? mode;
+    automatic = auto ?? automatic;
+    _save();
+    if (auto == true) {
+      refresh();
+    }
+  }
+
+  void _save() {
+    if (directory != null) {
+      try {
+        final body = jsonEncode({
+          'version': 1,
+          'device': device,
+          'theme': mode.name,
+          'auto': automatic,
+          'last': lastSync?.toIso8601String(),
+          'pending': pending,
+          'entries': _items.values.toList(),
+        });
+        final tmp = File('${_file.path}.new');
+        tmp.writeAsStringSync(body, flush: true);
+        tmp.renameSync(_file.path);
+        storageError = null;
+      } catch (_) {
+        storageError = '本地保存失败，请检查磁盘空间和权限，暂勿退出。';
+      }
+    }
+    notifyListeners();
+  }
+
+  void retrySave() => _save();
+  Future<void> sync() async {
+    final c = config;
+    if (c == null || busy) {
+      return;
+    }
+    final generation = _generation;
+    busy = true;
+    syncError = null;
+    notifyListeners();
+    List<RowData> local() => _items.values.map((e) => e.toJson()).toList();
+    try {
+      final result =
+          await (exchange?.call(c, device, local()) ??
+              OssClient(
+                c,
+                validateRecord: Entry.fromJson,
+              ).sync(device, local()));
+      final merged = mergeRecords([...result, ...local()]);
+      _replace(merged.map(Entry.fromJson));
+      lastSync = DateTime.now();
+      pending = generation != _generation;
+      _save();
+      if (pending && automatic) {
+        _schedule();
+      }
+    } on OssException catch (e) {
+      syncError = e.toString();
+    } catch (_) {
+      syncError = '同步未完成，请检查网络、授权和云端数据格式。';
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _periodic?.cancel();
+    _debounce?.cancel();
+    _lock?.closeSync();
+    super.dispose();
+  }
+}

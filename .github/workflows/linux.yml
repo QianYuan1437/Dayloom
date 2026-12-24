@@ -1,0 +1,59 @@
+name: Ubuntu package
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.7'
+          cache: true
+      - name: Install build and desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libsecret-1-dev libstdc++-12-dev desktop-file-utils xvfb xauth xdotool \
+            dbus-x11 gnome-keyring libgl1-mesa-dri
+      - name: Resolve locked dependencies on pub.dev
+        run: |
+          sed -i 's|https://pub.flutter-io.cn|https://pub.dev|g' pubspec.lock
+          flutter pub get --enforce-lockfile
+      - run: flutter build linux --release --no-pub
+      - name: Package and install
+        run: |
+          bash tool/package-linux.sh
+          sudo apt-get install -y ./dist/Dayloom-linux-amd64.deb
+          desktop-file-validate /usr/share/applications/io.github.qianyuan1437.dayloom.desktop
+          dpkg-query -W dayloom
+      - name: Check first frame and second launch under Xvfb
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a dbus-run-session -- bash -eu -o pipefail <<'SMOKE'
+          printf '%s' ephemeral | gnome-keyring-daemon --unlock --components=secrets
+          dayloom &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          # The runner maps its window only after the first rendered frame.
+          timeout 40s xdotool search --sync --onlyvisible --all --pid "$pid" --name '.+' getwindowgeometry
+          timeout 10s dayloom
+          kill -0 "$pid"
+          SMOKE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dayloom-linux
+          path: dist/Dayloom-linux-amd64.deb
+          if-no-files-found: error
