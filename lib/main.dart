@@ -208,7 +208,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 children: [
                   Image.asset('assets/dayloom.png', width: 36, height: 36),
                   gap(10),
-                  Text('Dayloom', style: type(22, weight: FontWeight.w800)),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Dayloom',
+                        style: type(22, weight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
                 ],
               ),
               gap(34),
@@ -222,17 +230,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               for (int i = 0; i < 4; i++)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: ListTile(
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(borderRadius: radius(15)),
-                    selected: page == i,
-                    selectedTileColor: c.mint,
-                    selectedColor: c.green,
-                    textColor: c.muted,
-                    iconColor: c.muted,
-                    leading: Icon(icons[i], size: 22),
-                    onTap: () => jump(i),
-                    title: Text(labels[i], style: type(15)),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: ListTile(
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(borderRadius: radius(15)),
+                      selected: page == i,
+                      selectedTileColor: c.mint,
+                      selectedColor: c.green,
+                      textColor: c.muted,
+                      iconColor: c.muted,
+                      leading: Icon(icons[i], size: 22),
+                      onTap: () => jump(i),
+                      title: Text(labels[i], style: type(15)),
+                    ),
                   ),
                 ),
             ],
@@ -343,6 +354,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             padding: const EdgeInsets.only(right: 6),
             child: ChoiceChip(
               showCheckmark: false,
+              labelStyle: type(13),
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              labelPadding: const EdgeInsets.symmetric(horizontal: 3),
               selectedColor: c.mint,
               side: BorderSide(color: c.line),
               label: i < 0 ? const Text('全部') : categoryLabel(c, i),
@@ -380,16 +394,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 gap(3),
                 Text(
                   title,
-                  style: type(desktop ? 31 : 26, weight: FontWeight.w800),
+                  style: type(desktop ? 31 : 25, weight: FontWeight.w800),
                 ),
               ],
             ),
           ),
           if (date) ...[
-            TextButton(
-              onPressed: () => select(today),
-              child: const Text('回今天'),
-            ),
+            if (day != today)
+              IconButton(
+                tooltip: "回到今天",
+                icon: const Icon(Icons.today_rounded),
+                onPressed: () => select(today),
+              )
+            else if (desktop)
+              TextButton(
+                onPressed: () => select(today),
+                child: const Text('今天'),
+              ),
             arrows(page == 1),
             if (desktop)
               IconButton(
@@ -402,6 +423,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               tooltip: '清除筛选',
               onPressed: () => jump(2),
               icon: const Icon(Icons.refresh_rounded),
+            ),
+          if (!desktop && page != 3)
+            IconButton.filled(
+              tooltip: '新建日程',
+              onPressed: edit,
+              icon: const Icon(Icons.add_rounded),
             ),
         ],
       ),
@@ -421,7 +448,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (i == 0) {
           return panel(
             c,
-            CalendarGrid(day, select, dates, week: page == 0),
+            GestureDetector(
+              onHorizontalDragEnd: (details) {
+                final v = details.primaryVelocity ?? 0;
+                if (v.abs() > 120) {
+                  shift(v < 0 ? 1 : -1, month: page == 1);
+                }
+              },
+              child: CalendarGrid(day, select, dates, week: page == 0),
+            ),
             padding: 8,
           );
         }
@@ -572,15 +607,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Focus(
         autofocus: true,
         child: Scaffold(
-          floatingActionButton: desktop || page == 3
-              ? null
-              : FloatingActionButton(
-                  tooltip: '新建日程',
-                  onPressed: edit,
-                  backgroundColor: teal,
-                  foregroundColor: Colors.white,
-                  child: const Icon(Icons.add_rounded),
-                ),
           bottomNavigationBar: desktop
               ? null
               : NavigationBar(

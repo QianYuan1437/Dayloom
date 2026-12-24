@@ -53,3 +53,4 @@ app.*.map.json
 signing.properties
 key.properties
 /installer/output/
+/android/.kotlin/
