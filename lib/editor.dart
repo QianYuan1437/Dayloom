@@ -126,6 +126,7 @@ class _EditorState extends State<Editor> {
   Widget build(BuildContext context) {
     final c = context;
     return Dialog(
+      clipBehavior: Clip.antiAlias,
       insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 500),

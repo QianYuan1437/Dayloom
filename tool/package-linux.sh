@@ -46,7 +46,7 @@ Architecture: amd64
 Maintainer: QianYuan1437 <91074959+QianYuan1437@users.noreply.github.com>
 Homepage: https://github.com/QianYuan1437/Dayloom
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.38), libgtk-3-0t64, libstdc++6, libsecret-1-0, libgl1, libegl1, ca-certificates
+Depends: libc6 (>= 2.38), libgtk-3-0t64, libstdc++6, libsecret-1-0, libayatana-appindicator3-1, libglib2.0-bin, libgl1, libegl1, ca-certificates
 Recommends: gnome-keyring, fonts-noto-cjk
 Description: Dayloom personal schedule planner
  Manage local calendar entries with optional Alibaba Cloud OSS sync.

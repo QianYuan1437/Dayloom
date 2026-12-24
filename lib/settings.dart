@@ -2,9 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'desktop.dart';
+import 'updates.dart';
+import 'android_sync.dart';
+import 'appearance.dart';
 import 'entry.dart';
 import 'planner.dart';
 import 'oss.dart';
+import 'scroll.dart';
 import 'style.dart';
 
 String cloudState(Planner p) {
@@ -163,6 +167,7 @@ class Settings extends StatelessWidget {
           );
         },
       ),
+      AppearanceSettings(p),
     ]);
     final startup = section(
       Icons.rocket_launch_outlined,
@@ -194,6 +199,17 @@ class Settings extends StatelessWidget {
           ),
           gap(8),
           Divider(height: 1, color: c.line),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('关闭窗口时最小化到托盘', style: type(15)),
+            subtitle: Text(
+              Platform.isLinux
+                  ? '无托盘时最小化到任务栏，关闭此选项可直接退出'
+                  : '从托盘菜单可重新打开或退出 Dayloom',
+            ),
+            value: p.closeToTray,
+            onChanged: (v) => p.preferences(tray: v),
+          ),
           const StartupSwitch(),
         ],
       ],
@@ -234,7 +250,25 @@ class Settings extends StatelessWidget {
           value: p.automatic,
           onChanged: (v) => p.preferences(auto: v),
         ),
-        if (p.automatic)
+        if (p.automatic) ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('后台自动同步', style: type(15)),
+            subtitle: Text(
+              Platform.isAndroid
+                  ? '联网后由系统调度，最短间隔 15 分钟，省电模式下可能延后。'
+                  : '最小化或收起到托盘后，仍按设定间隔同步',
+            ),
+            value: p.background,
+            onChanged: (v) => p.preferences(background: v),
+          ),
+          if (Platform.isAndroid)
+            ValueListenableBuilder<String?>(
+              valueListenable: AndroidSync.error,
+              builder: (_, error, _) => error == null
+                  ? const SizedBox.shrink()
+                  : Text(error, style: TextStyle(color: c.colors.error)),
+            ),
           setting(
             '定时同步间隔',
             RoundedChoice<int>(
@@ -245,6 +279,7 @@ class Settings extends StatelessWidget {
             ),
             width: compact ? 164 : 218,
           ),
+        ],
       ] else ...[
         gap(6),
         Text('连接私有存储桶，在不同设备间同步日程。', style: TextStyle(color: c.muted)),
@@ -293,35 +328,84 @@ class Settings extends StatelessWidget {
         ],
       ),
     ]);
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 24),
-      children: [
-        appearance,
-        gap(14),
-        startup,
-        gap(14),
-        cloud,
-        gap(14),
-        panel(
-          c,
-          Row(
+    final updates = section(Icons.system_update_alt_rounded, '版本与更新', [
+      if (Desktop.supported)
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('自动检查更新', style: type(15)),
+          subtitle: const Text('启动时和运行期间每天检查 GitHub 正式版'),
+          value: p.autoUpdate,
+          onChanged: (v) => p.preferences(updates: v),
+        ),
+      Row(
+        children: [
+          Image.asset(iconAsset(p), width: 32),
+          gap(10),
+          Expanded(child: Text('Dayloom  $appVersion', style: type(15))),
+          TextButton(
+            onPressed: () => showLicensePage(
+              context: c,
+              applicationName: 'Dayloom',
+              applicationVersion: appVersion,
+            ),
+            child: const Text('开源许可'),
+          ),
+        ],
+      ),
+      gap(8),
+      ListenableBuilder(
+        listenable: p.releases,
+        builder: (context, _) {
+          final r = p.releases;
+          final last = r.lastCheck;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Image.asset('assets/dayloom.png', width: 34),
-              gap(10),
-              Expanded(child: Text('Dayloom  1.1.0', style: type(15))),
-              TextButton(
-                onPressed: () => showLicensePage(
-                  context: c,
-                  applicationName: 'Dayloom',
-                  applicationVersion: '1.1.0',
+              if (r.error != null)
+                SelectableText(
+                  r.error!,
+                  style: TextStyle(color: c.colors.error),
                 ),
-                child: const Text('开源许可'),
+              if (r.available != null)
+                Text('发现新版本 ${r.available}', style: type(14, color: c.green))
+              else if (last != null && r.error == null)
+                Text(
+                  '已是最新版本 · ${last.month}/${last.day} ${two(last.hour)}:${two(last.minute)}',
+                  style: type(13, color: c.muted),
+                ),
+              gap(6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: r.busy ? null : r.check,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text(r.busy ? '正在检查…' : '检查更新'),
+                  ),
+                  if (r.available != null || r.error != null)
+                    TextButton(onPressed: r.open, child: const Text('打开发布页')),
+                ],
               ),
             ],
-          ),
-          padding: 14,
-        ),
-      ],
+          );
+        },
+      ),
+    ]);
+    return SingleChildScrollView(
+      padding: EdgeInsets.only(right: scrollGutter(c), bottom: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          appearance,
+          gap(14),
+          startup,
+          gap(14),
+          cloud,
+          gap(14),
+          updates,
+        ],
+      ),
     );
   }
 }
@@ -334,7 +418,7 @@ class StartupSwitch extends StatefulWidget {
 
 class _StartupSwitchState extends State<StartupSwitch> {
   bool? enabled;
-  bool saving = false;
+  bool saving = false, silent = true;
   @override
   void initState() {
     super.initState();
@@ -343,18 +427,28 @@ class _StartupSwitchState extends State<StartupSwitch> {
 
   Future<void> load() async {
     try {
-      final result = await Startup.enabled();
-      if (mounted) setState(() => enabled = result);
+      final result = await Startup.status();
+      if (mounted) {
+        setState(() {
+          enabled = result.enabled;
+          if (result.enabled) silent = result.silent;
+        });
+      }
     } catch (_) {
       if (mounted) message(context, '无法读取系统启动项');
     }
   }
 
-  Future<void> update(bool value) async {
+  Future<void> update(bool value, {bool? quiet}) async {
     setState(() => saving = true);
     try {
-      await Startup.set(value);
-      if (mounted) setState(() => enabled = value);
+      await Startup.set(value, silent: quiet ?? silent);
+      if (mounted) {
+        setState(() {
+          enabled = value;
+          silent = quiet ?? silent;
+        });
+      }
     } catch (_) {
       if (mounted) message(context, '修改开机自启失败，请检查系统权限');
     } finally {
@@ -363,15 +457,25 @@ class _StartupSwitchState extends State<StartupSwitch> {
   }
 
   @override
-  Widget build(BuildContext context) => SwitchListTile(
-    contentPadding: EdgeInsets.zero,
-    title: Text('开机自启', style: type(15)),
-    subtitle: Text(
-      '登录系统时打开 Dayloom',
-      style: type(13, color: context.muted, weight: FontWeight.w400),
-    ),
-    value: enabled ?? false,
-    onChanged: saving || enabled == null ? null : update,
+  Widget build(BuildContext context) => Column(
+    children: [
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('开机自启', style: type(15)),
+        subtitle: const Text('登录系统时启动 Dayloom'),
+        value: enabled ?? false,
+        onChanged: saving || enabled == null ? null : update,
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('开机时静默启动', style: type(15)),
+        subtitle: const Text('自动启动时收起到托盘，手动打开时显示窗口'),
+        value: enabled == true && silent,
+        onChanged: saving || enabled != true
+            ? null
+            : (v) => update(true, quiet: v),
+      ),
+    ],
   );
 }
 
@@ -445,6 +549,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
   Widget build(BuildContext context) {
     final c = context;
     return Dialog(
+      clipBehavior: Clip.antiAlias,
       insetPadding: const EdgeInsets.all(12),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 490),

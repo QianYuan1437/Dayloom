@@ -26,8 +26,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            libsecret-1-dev libstdc++-12-dev desktop-file-utils xvfb xauth xdotool \
-            dbus-x11 gnome-keyring libgl1-mesa-dri
+            libayatana-appindicator3-dev libsecret-1-dev libstdc++-12-dev desktop-file-utils xvfb xauth xdotool \
+            dbus-x11 python3-dbus python3-gi openbox gnome-keyring libgl1-mesa-dri
       - name: Resolve locked dependencies on pub.dev
         run: |
           sed -i 's|https://pub.flutter-io.cn|https://pub.dev|g' pubspec.lock
@@ -41,7 +41,7 @@ jobs:
           sudo apt-get install -y ./dist/Dayloom-linux-amd64.deb
           desktop-file-validate /usr/share/applications/io.github.qianyuan1437.dayloom.desktop
           dpkg-query -W dayloom
-      - name: Check first frame and second launch under Xvfb
+      - name: Check silent startup, AppIndicator registration, close and restore under Xvfb
         env:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -49,13 +49,27 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           xvfb-run -a dbus-run-session -- bash -eu -o pipefail <<'SMOKE'
           printf '%s' ephemeral | gnome-keyring-daemon --unlock --components=secrets
-          dayloom &
+          openbox &
+          wm=$!
+          /usr/bin/python3 tool/tray-test-host.py &
+          watcher=$!
+          timeout 10s gdbus wait --session org.kde.StatusNotifierWatcher
+          dayloom --silent &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          # The runner maps its window only after the first rendered frame.
-          timeout 40s xdotool search --sync --onlyvisible --all --pid "$pid" --name '.+' getwindowgeometry
-          timeout 10s dayloom
-          kill -0 "$pid"
+          trap 'kill "$pid" "$watcher" "$wm" 2>/dev/null || true' EXIT
+          timeout 40s bash -c 'until test -f build/indicator-registered; do sleep .2; done'
+          visible() { xdotool search --onlyvisible --all --pid "$pid" --name '^Dayloom$'; }
+          sleep 2
+          if visible; then echo "Unexpected window on silent launch"; exit 1; fi
+          for i in 1 2; do
+            timeout 10s dayloom
+            window=$(timeout 15s xdotool search --sync --onlyvisible --all --pid "$pid" --name '^Dayloom$' | head -1)
+            xdotool getwindowgeometry "$window"
+            xdotool windowactivate --sync "$window" key alt+F4
+            sleep 2
+            kill -0 "$pid"
+            if visible; then echo "Close did not hide window"; exit 1; fi
+          done
           SMOKE
       - uses: actions/upload-artifact@v7
         with:

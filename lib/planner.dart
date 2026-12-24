@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'entry.dart';
+import 'appearance.dart';
+import 'updates.dart';
 import 'desktop.dart';
 import 'storage.dart';
 import 'oss.dart';
@@ -17,6 +19,7 @@ class Planner extends ChangeNotifier {
   Planner({this.directory, this.exchange});
   final Directory? directory;
   final Exchange? exchange;
+  final releases = ReleaseCheck();
   final _vault = const FlutterSecureStorage(
     wOptions: WindowsOptions(useBackwardCompatibility: false),
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -29,6 +32,10 @@ class Planner extends ChangeNotifier {
   ThemeMode mode = ThemeMode.system;
   WindowPreset preset = WindowPreset.standard;
   int accentIndex = 0;
+  WindowEffect effect = WindowEffect.solid;
+  int iconIndex = -1;
+  bool background = true, closeToTray = true, autoUpdate = true;
+  bool inBackground = false;
   int startPage = 0;
   int syncMinutes = 5;
   bool automatic = true, busy = false, pending = false;
@@ -61,6 +68,11 @@ class Planner extends ChangeNotifier {
               .firstOrNull ??
           WindowPreset.standard;
       accentIndex = (json['accent'] as int? ?? 0).clamp(0, 7);
+      effect = WindowEffect.restore(json['effect']);
+      iconIndex = (json['icon'] as int? ?? -1).clamp(-1, 7);
+      background = json['background'] as bool? ?? true;
+      closeToTray = json['tray'] as bool? ?? true;
+      autoUpdate = json['updates'] as bool? ?? true;
       startPage = (json['startPage'] as int? ?? 0).clamp(0, 2);
       if ([5, 15, 30, 60].contains(json['minutes'])) {
         syncMinutes = json['minutes'];
@@ -72,7 +84,7 @@ class Planner extends ChangeNotifier {
     }
   }
 
-  Future<void> connect() async {
+  Future<void> connect({bool refreshNow = true}) async {
     try {
       final raw = await _vault.read(key: _key);
       if (raw != null) {
@@ -90,7 +102,7 @@ class Planner extends ChangeNotifier {
     }
     _scheduleRefresh();
     notifyListeners();
-    refresh();
+    if (refreshNow) refresh();
   }
 
   void _scheduleRefresh() {
@@ -104,6 +116,11 @@ class Planner extends ChangeNotifier {
   }
 
   void refresh() {
+    if (Platform.isAndroid &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (inBackground && !background) return;
     if (automatic && config != null) {
       unawaited(sync());
     }
@@ -182,7 +199,20 @@ class Planner extends ChangeNotifier {
     int? page,
     WindowPreset? window,
     int? minutes,
+    bool? background,
+    bool? tray,
+    bool? updates,
+    WindowEffect? effect,
+    int? icon,
   }) {
+    this.background = background ?? this.background;
+    closeToTray = tray ?? closeToTray;
+    if (updates != null && updates != autoUpdate) {
+      autoUpdate = updates;
+      if (Desktop.ready) releases.automatic(updates);
+    }
+    this.effect = effect ?? this.effect;
+    iconIndex = icon ?? iconIndex;
     preset = window ?? preset;
     accentIndex = accent ?? accentIndex;
     startPage = page ?? startPage;
@@ -207,6 +237,11 @@ class Planner extends ChangeNotifier {
           'startPage': startPage,
           'window': preset.name,
           'minutes': syncMinutes,
+          'background': background,
+          'tray': closeToTray,
+          'updates': autoUpdate,
+          'effect': effect.name,
+          'icon': iconIndex,
           'auto': automatic,
           'last': lastSync?.toIso8601String(),
           'pending': pending,
@@ -263,6 +298,7 @@ class Planner extends ChangeNotifier {
   void dispose() {
     _periodic?.cancel();
     _debounce?.cancel();
+    releases.dispose();
     _lock?.closeSync();
     super.dispose();
   }

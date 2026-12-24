@@ -14,18 +14,12 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
-// Called when first Flutter frame received.
-static void first_frame_cb(MyApplication* self, FlView* view) {
-  gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
-}
-
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   // A second launch should focus the original planner, keeping one local writer.
-  GtkWindow* existing =
-      gtk_application_get_active_window(GTK_APPLICATION(application));
-  if (existing != nullptr) {
-    gtk_window_present(existing);
+  GList* windows = gtk_application_get_windows(GTK_APPLICATION(application));
+  if (windows != nullptr) {
+    gtk_window_present(GTK_WINDOW(windows->data));
     return;
   }
 
@@ -40,24 +34,57 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_resizable(window, TRUE);
   gtk_window_set_default_size(window, 1180, 760);
 
+  // Choose the alpha visual before realization. Opaque windows are painted
+  // entirely by Flutter, so switching materials never recreates the GTK host.
+  GdkVisual* visual = gdk_screen_get_rgba_visual(gtk_window_get_screen(window));
+  if (visual != nullptr) {
+    gtk_widget_set_visual(GTK_WIDGET(window), visual);
+    gtk_widget_set_app_paintable(GTK_WIDGET(window), TRUE);
+    g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(
+        css, "window { background-color: transparent; }", -1, nullptr);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(GTK_WIDGET(window)),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  }
+
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
-  gdk_rgba_parse(&background_color, "#F6F8F4");
+  gdk_rgba_parse(&background_color, "rgba(0,0,0,0)");
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
-  // Show the window when Flutter renders.
-  // Requires the view to be realized so we can start rendering.
-  g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
-                           self);
+  // Dart maps the first frame only for interactive launches.
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+
+  g_autoptr(FlStandardMethodCodec) appearance_codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) appearance = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dayloom/appearance", FL_METHOD_CODEC(appearance_codec));
+  fl_method_channel_set_method_call_handler(
+      appearance,
+      [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
+        GtkWindow* host = GTK_WINDOW(data);
+        const gchar* method = fl_method_call_get_name(call);
+        if (g_strcmp0(method, "supportsTransparency") == 0) {
+          GdkScreen* screen = gtk_window_get_screen(host);
+          g_autoptr(FlValue) supported = fl_value_new_bool(
+              gdk_screen_get_rgba_visual(screen) && gdk_screen_is_composited(screen));
+          fl_method_call_respond_success(call, supported, nullptr);
+        } else if (g_strcmp0(method, "setIcon") == 0) {
+          const gchar* path = fl_value_get_string(fl_method_call_get_args(call));
+          gtk_window_set_icon_from_file(host, path, nullptr);
+          fl_method_call_respond_success(call, nullptr, nullptr);
+        } else {
+          fl_method_call_respond_not_implemented(call, nullptr);
+        }
+      }, window, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -77,7 +104,10 @@ static gboolean my_application_local_command_line(GApplication* application,
     return TRUE;
   }
 
-  g_application_activate(application);
+  if (!g_application_get_is_remote(application) ||
+      !g_strv_contains(self->dart_entrypoint_arguments, "--silent")) {
+    g_application_activate(application);
+  }
   *exit_status = 0;
 
   return TRUE;

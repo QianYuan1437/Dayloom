@@ -5,15 +5,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 import 'calendar.dart';
+import 'android_sync.dart';
+import 'appearance.dart';
+import 'tray.dart';
 import 'desktop.dart';
 import 'storage.dart';
 import 'editor.dart';
 import 'entry.dart';
 import 'planner.dart';
+import 'scroll.dart';
 import 'settings.dart';
 import 'style.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     final legacy = await getApplicationSupportDirectory();
@@ -23,9 +27,14 @@ Future<void> main() async {
     final p = Planner(directory: root);
     await p.load(legacy: legacy);
     await Desktop.initialize(p.preset);
+    if (Desktop.ready) {
+      await DesktopSession(p).start(args.contains('--silent'));
+      p.releases.automatic(p.autoUpdate);
+    }
     runApp(Dayloom(p));
-    unawaited(p.connect());
+    unawaited(Platform.isAndroid ? AndroidSync.connect(p) : p.connect());
   } catch (e) {
+    if (Desktop.supported) await Desktop.showErrorWindow();
     runApp(
       MaterialApp(
         home: Scaffold(
@@ -50,6 +59,7 @@ class Dayloom extends StatelessWidget {
     listenable: planner,
     builder: (c, _) => MaterialApp(
       title: 'Dayloom',
+      scrollBehavior: const DayloomScrollBehavior(),
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light, planner.accentIndex),
       darkTheme: theme(Brightness.dark, planner.accentIndex),
@@ -58,7 +68,9 @@ class Dayloom extends StatelessWidget {
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       builder: (context, child) {
-        if (Desktop.ready) return DesktopFrame(child!);
+        if (Desktop.ready) {
+          return AppearanceFrame(planner, child: DesktopFrame(planner, child!));
+        }
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: context.dark
               ? SystemUiOverlayStyle.light
@@ -120,7 +132,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       updateDay();
+      p.inBackground = false;
       p.refresh();
+    } else if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      p.inBackground = true;
     }
   }
 
@@ -207,17 +223,28 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
     ],
   );
+  Widget navIcon(int i, {double? size}) {
+    final icon = Icon(icons[i], size: size);
+    if (i != 3) return icon;
+    return ListenableBuilder(
+      listenable: p.releases,
+      builder: (c, _) =>
+          Badge(isLabelVisible: p.releases.available != null, child: icon),
+    );
+  }
+
   Widget sidebar(BuildContext c) => Container(
     width: 202,
     decoration: BoxDecoration(
-      color: c.colors.surface,
+      color: c.panelColor,
       border: Border(right: BorderSide(color: c.line)),
     ),
-    padding: const EdgeInsets.symmetric(horizontal: 16),
     child: Column(
       children: [
         Expanded(
           child: ListView(
+            primary: false,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
               gap(23),
               FilledButton.icon(
@@ -240,7 +267,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       selectedColor: c.green,
                       textColor: c.muted,
                       iconColor: c.muted,
-                      leading: Icon(icons[i], size: 22),
+                      leading: navIcon(i, size: 22),
                       onTap: () => jump(i),
                       title: Text(labels[i], style: type(15)),
                     ),
@@ -300,8 +327,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     padding: 16,
   );
   Widget right(BuildContext c) => SizedBox(
-    width: 294,
+    width: 294 + scrollGutter(c),
     child: ListView(
+      primary: false,
+      padding: EdgeInsets.only(right: scrollGutter(c)),
       children: [
         panel(
           c,
@@ -377,7 +406,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _ => '设置',
     };
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: EdgeInsets.only(right: scrollGutter(c), bottom: 20),
       child: Row(
         children: [
           Expanded(
@@ -442,7 +471,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final count = items.where((e) => e.done).length;
     return ListView.builder(
       controller: scroll,
-      padding: const EdgeInsets.only(bottom: 90),
+      padding: EdgeInsets.only(right: scrollGutter(c), bottom: 24),
       itemCount: 2 + (items.isEmpty ? 1 : items.length),
       itemBuilder: (_, i) {
         if (i == 0) {
@@ -527,45 +556,60 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           );
     return Column(
       children: [
-        TextField(
-          controller: query,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            fillColor: c.colors.surface,
-            hintText: '搜索标题、备注或日期',
-            prefixIcon: const Icon(Icons.search_rounded),
+        Padding(
+          padding: EdgeInsets.only(right: scrollGutter(c)),
+          child: TextField(
+            controller: query,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              fillColor: c.colors.surface,
+              hintText: '搜索标题、备注或日期',
+              prefixIcon: const Icon(Icons.search_rounded),
+            ),
           ),
         ),
         gap(10),
-        Align(alignment: Alignment.centerLeft, child: chips(c)),
-        gap(8),
-        Row(
-          children: [
-            for (int i = 0; i < 3; i++)
-              TextButton(
-                onPressed: () => setState(() => status = i),
-                child: Text(
-                  ['全部', '待办', '已完成'][i],
-                  style: type(
-                    14,
-                    color: status == i ? c.green : c.muted,
-                    weight: status == i ? FontWeight.w800 : FontWeight.w400,
-                  ),
-                ),
-              ),
-            const Spacer(),
-            Text('${list.length} 项', style: type(12, color: c.muted)),
-          ],
-        ),
         Expanded(
           child: ListView.builder(
             controller: scroll,
-            padding: const EdgeInsets.only(bottom: 86),
-            itemCount: list.isEmpty ? 1 : list.length,
-            itemBuilder: (_, i) {
+            padding: EdgeInsets.only(right: scrollGutter(c), bottom: 24),
+            itemCount: 1 + (list.isEmpty ? 1 : list.length),
+            itemBuilder: (_, index) {
+              if (index == 0) {
+                return Column(
+                  children: [
+                    Align(alignment: Alignment.centerLeft, child: chips(c)),
+                    gap(8),
+                    Row(
+                      children: [
+                        for (int i = 0; i < 3; i++)
+                          TextButton(
+                            onPressed: () => setState(() => status = i),
+                            child: Text(
+                              ['全部', '待办', '已完成'][i],
+                              style: type(
+                                14,
+                                color: status == i ? c.green : c.muted,
+                                weight: status == i
+                                    ? FontWeight.w800
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                        const Spacer(),
+                        Text(
+                          '${list.length} 项',
+                          style: type(12, color: c.muted),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              }
               if (list.isEmpty) {
                 return empty(c, p.entries.isNotEmpty);
               }
+              final i = index - 1;
               final e = list[i];
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -619,7 +663,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       destinations: [
                         for (int i = 0; i < 4; i++)
                           NavigationDestination(
-                            icon: Icon(icons[i]),
+                            icon: navIcon(i),
                             label: labels[i],
                           ),
                       ],
@@ -637,7 +681,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       padding: EdgeInsets.fromLTRB(
                         desktop ? 30 : 16,
                         desktop ? 20 : 14,
-                        desktop ? 30 : 16,
+                        (desktop ? 30 : 16) - scrollGutter(c),
                         0,
                       ),
                       child: Row(
@@ -668,7 +712,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                               ],
                             ),
                           ),
-                          if (wide) ...[gap(26), right(c)],
+                          if (wide) ...[gap(26 - scrollGutter(c)), right(c)],
                         ],
                       ),
                     ),

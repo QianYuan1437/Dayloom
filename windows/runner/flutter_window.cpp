@@ -1,6 +1,9 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <dwmapi.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -27,13 +30,24 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+  flutter::MethodChannel<flutter::EncodableValue> appearance(
+      flutter_controller_->engine()->messenger(), "dayloom/appearance",
+      &flutter::StandardMethodCodec::GetInstance());
+  appearance.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() != "resetBackdrop") {
+      result->NotImplemented();
+      return;
+    }
+    // flutter_acrylic leaves the Windows 11 system backdrop active when
+    // switching from mica/acrylic back to a transparent or solid window.
+    constexpr DWORD kSystemBackdropType = 38;
+    constexpr int kNone = 1;
+    DwmSetWindowAttribute(GetHandle(), kSystemBackdropType, &kNone,
+                          sizeof(kNone));
+    result->Success();
   });
 
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
+  // Dart decides whether to show the first frame or start in the tray.
   flutter_controller_->ForceRedraw();
 
   return true;

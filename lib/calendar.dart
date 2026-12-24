@@ -163,7 +163,7 @@ class EntryTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: c.colors.surface,
+        color: c.panelColor,
         shape: RoundedRectangleBorder(
           side: BorderSide(color: c.line),
           borderRadius: radius(19),

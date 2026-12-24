@@ -5,6 +5,8 @@ import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'style.dart';
+import 'appearance.dart';
+import 'planner.dart';
 
 enum WindowPreset {
   compact('紧凑', Size(900, 640)),
@@ -52,11 +54,12 @@ class Desktop {
       ),
     );
     ready = true;
-    if (preset == WindowPreset.maximized) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => windowManager.maximize(),
-      );
-    }
+  }
+
+  static Future<void> showErrorWindow() async {
+    await windowManager.ensureInitialized();
+    await windowManager.setPreventClose(false);
+    await windowManager.show();
   }
 }
 
@@ -72,15 +75,27 @@ class Startup {
     return File('$home/autostart/io.github.qianyuan1437.dayloom.desktop');
   }
 
-  static Future<bool> enabled() async {
+  static Future<({bool enabled, bool silent})> status() async {
+    String command = '';
     if (Platform.isWindows) {
       final result = await Process.run(_reg, ['query', key, '/v', name]);
-      return result.exitCode == 0;
+      if (result.exitCode == 0) command = result.stdout.toString().trim();
+    } else if (Platform.isLinux && await _launcher.exists()) {
+      final lines = await _launcher.readAsLines();
+      if (!lines.contains('Hidden=true') &&
+          !lines.contains('X-GNOME-Autostart-enabled=false')) {
+        command =
+            lines.where((line) => line.startsWith('Exec=')).firstOrNull ?? '';
+      }
     }
-    return Platform.isLinux && await _launcher.exists();
+    return (
+      enabled: command.isNotEmpty,
+      silent: command.trimRight().endsWith(' --silent'),
+    );
   }
 
-  static Future<void> set(bool value) async {
+  static Future<void> set(bool value, {required bool silent}) async {
+    final args = silent ? ' --silent' : '';
     if (!Desktop.supported) throw UnsupportedError('desktop only');
     if (Platform.isWindows) {
       final result = await Process.run(_reg, [
@@ -92,7 +107,7 @@ class Startup {
           '/t',
           'REG_SZ',
           '/d',
-          '"${Platform.resolvedExecutable}"',
+          '"${Platform.resolvedExecutable}"$args',
         ],
         '/f',
       ]);
@@ -108,31 +123,36 @@ class Startup {
             .replaceAll(r'$', r'\\$')
             .replaceAll('`', r'\\`');
         await file.writeAsString(
-          '[Desktop Entry]\nType=Application\nName=Dayloom\nExec="$binary"\nX-GNOME-Autostart-enabled=true\n',
+          '[Desktop Entry]\nType=Application\nName=Dayloom\nExec="$binary"$args\nX-GNOME-Autostart-enabled=true\n',
           flush: true,
         );
       } else if (await file.exists()) {
         await file.delete();
       }
     }
-    if (await enabled() != value) throw const FileSystemException('无法确认启动项');
+    final actual = await status();
+    if (actual.enabled != value || (value && actual.silent != silent)) {
+      throw const FileSystemException('无法确认启动项');
+    }
   }
 }
 
 class DesktopFrame extends StatelessWidget {
   final Widget child;
-  const DesktopFrame(this.child, {super.key});
+  final Planner planner;
+  const DesktopFrame(this.planner, this.child, {super.key});
   @override
   Widget build(BuildContext context) {
     final c = context;
     return VirtualWindowFrame(
       child: Material(
-        color: c.colors.surface,
+        color: Colors.transparent,
         child: Column(
           children: [
             Container(
               height: 42,
               decoration: BoxDecoration(
+                color: c.panelColor,
                 border: Border(bottom: BorderSide(color: c.line)),
               ),
               child: Row(
@@ -144,7 +164,7 @@ class DesktopFrame extends StatelessWidget {
                         child: Row(
                           children: [
                             Image.asset(
-                              'assets/dayloom.png',
+                              iconAsset(planner),
                               width: 23,
                               height: 23,
                             ),

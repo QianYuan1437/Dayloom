@@ -34,6 +34,9 @@ extension Palette on BuildContext {
   Color get ink => colors.onSurface;
   Color get green => colors.primary;
   Color get muted => colors.onSurfaceVariant;
+  Color get panelColor => Theme.of(this).scaffoldBackgroundColor.a < 1
+      ? colors.surface.withValues(alpha: dark ? .80 : .76)
+      : colors.surface;
   Color get line => colors.outlineVariant.withValues(alpha: dark ? .48 : .7);
   Color get mint => Color.alphaBlend(
     green.withValues(alpha: dark ? .18 : .11),
@@ -74,6 +77,19 @@ ThemeData theme(Brightness brightness, [int index = 0]) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    scrollbarTheme: ScrollbarThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        final active =
+            states.contains(WidgetState.dragged) ||
+            states.contains(WidgetState.hovered);
+        return scheme.primary.withValues(alpha: active ? .8 : .46);
+      }),
+      thickness: const WidgetStatePropertyAll(6),
+      crossAxisMargin: 2,
+      mainAxisMargin: 6,
+      minThumbLength: 36,
+      radius: const Radius.circular(8),
+    ),
     menuTheme: MenuThemeData(style: menu),
     dropdownMenuTheme: DropdownMenuThemeData(menuStyle: menu),
     popupMenuTheme: PopupMenuThemeData(
@@ -160,7 +176,7 @@ Widget panel(
 }) => Container(
   padding: EdgeInsets.all(padding),
   decoration: BoxDecoration(
-    color: color ?? c.colors.surface,
+    color: color ?? c.panelColor,
     borderRadius: radius(),
     border: Border.all(color: c.line),
   ),

@@ -1,6 +1,8 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <algorithm>
+#include <functional>
 
 #include "flutter_window.h"
 #include "utils.h"
@@ -22,6 +24,22 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  // Allow separate portable installs, but restore this install's tray window.
+  wchar_t path[32768] = {};
+  GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+  const auto property =
+      L"Dayloom." + std::to_wstring(std::hash<std::wstring>{}(path));
+  HWND other = nullptr;
+  while ((other = FindWindowExW(nullptr, other,
+                                L"FLUTTER_RUNNER_WIN32_WINDOW", L"Dayloom"))) {
+    if (!GetPropW(other, property.c_str())) continue;
+    if (std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                  "--silent") == command_line_arguments.end()) {
+      ShowWindowAsync(other, IsIconic(other) ? SW_RESTORE : SW_SHOW);
+      SetForegroundWindow(other);
+    }
+    return EXIT_SUCCESS;
+  }
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
@@ -30,6 +48,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (!window.Create(L"Dayloom", origin, size)) {
     return EXIT_FAILURE;
   }
+  SetPropW(window.GetHandle(), property.c_str(), window.GetHandle());
   window.SetQuitOnClose(true);
 
   ::MSG msg;
