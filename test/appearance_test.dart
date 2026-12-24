@@ -18,12 +18,19 @@ void main() {
     p.preferences(accent: 2);
     expect(iconAsset(p), 'assets/icons/2.png');
     p.preferences(icon: 4, effect: WindowEffect.acrylic);
+    p.setOpacity(68);
+    p.preferences(effect: WindowEffect.transparent);
+    p.setOpacity(96);
+    p.preferences(effect: WindowEffect.acrylic);
     p.preferences(accent: 7);
     p.dispose();
 
     final restored = Planner(directory: dir);
     await restored.load();
     expect(restored.effect, WindowEffect.acrylic);
+    expect(restored.opacityPercent(false), 68);
+    restored.preferences(effect: WindowEffect.transparent);
+    expect(restored.opacityPercent(true), 96);
     expect(iconAsset(restored, windows: true), 'assets/icons/4.ico');
     restored.preferences(icon: -1);
     expect(iconAsset(restored), 'assets/icons/7.png');
@@ -88,6 +95,11 @@ void main() {
       double opacity() =>
           t.element(find.byType(AppearanceSettings)).panelColor.a;
       expect(opacity(), lessThan(1.0));
+      final before = opacity();
+      await t.tap(find.byType(Slider));
+      await t.pumpAndSettle();
+      expect(opacity(), greaterThan(before));
+      expect(planner.opacityPercent(false), closeTo(60, 2));
       planner.preferences(effect: WindowEffect.solid);
       await t.pumpAndSettle();
       expect(opacity(), 1.0);

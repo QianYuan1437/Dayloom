@@ -65,7 +65,15 @@ jobs:
             timeout 10s dayloom
             window=$(timeout 15s xdotool search --sync --onlyvisible --all --pid "$pid" --name '^Dayloom$' | head -1)
             xdotool getwindowgeometry "$window"
-            xdotool windowactivate --sync "$window" key alt+F4
+            xdotool windowactivate --sync "$window"
+            if [ "$i" = 1 ]; then
+              xdotool key alt+F4
+            else
+              # The caption button sits just left of the 162px system controls.
+              width=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^WIDTH=//p')
+              sleep 1
+              xdotool mousemove --window "$window" "$((width - 182))" 21 click 1
+            fi
             sleep 2
             kill -0 "$pid"
             if visible; then echo "Close did not hide window"; exit 1; fi

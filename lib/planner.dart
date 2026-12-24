@@ -34,6 +34,27 @@ class Planner extends ChangeNotifier {
   int accentIndex = 0;
   WindowEffect effect = WindowEffect.solid;
   int iconIndex = -1;
+  final Map<String, int> _opacity = {};
+  int opacityPercent(bool dark) =>
+      _opacity[effect.name] ??
+      switch (effect) {
+        WindowEffect.solid => 100,
+        WindowEffect.mica => 26,
+        WindowEffect.acrylic => 44,
+        WindowEffect.transparent => dark ? 80 : 74,
+      };
+
+  // A drag may generate dozens of events. Only commit the final value.
+  void setOpacity(double value, {bool preview = false}) {
+    if (effect == WindowEffect.solid) return;
+    _opacity[effect.name] = value.round().clamp(20, 100);
+    if (preview) {
+      notifyListeners();
+    } else {
+      _save();
+    }
+  }
+
   bool background = true, closeToTray = true, autoUpdate = true;
   bool inBackground = false;
   int startPage = 0;
@@ -69,6 +90,15 @@ class Planner extends ChangeNotifier {
           WindowPreset.standard;
       accentIndex = (json['accent'] as int? ?? 0).clamp(0, 7);
       effect = WindowEffect.restore(json['effect']);
+      final saved = json['opacity'];
+      if (saved is Map) {
+        for (final option in WindowEffect.values) {
+          final percent = saved[option.name];
+          if (option != WindowEffect.solid && percent is int) {
+            _opacity[option.name] = percent.clamp(20, 100);
+          }
+        }
+      }
       iconIndex = (json['icon'] as int? ?? -1).clamp(-1, 7);
       background = json['background'] as bool? ?? true;
       closeToTray = json['tray'] as bool? ?? true;
@@ -241,6 +271,7 @@ class Planner extends ChangeNotifier {
           'tray': closeToTray,
           'updates': autoUpdate,
           'effect': effect.name,
+          'opacity': _opacity,
           'icon': iconIndex,
           'auto': automatic,
           'last': lastSync?.toIso8601String(),

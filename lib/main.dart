@@ -27,11 +27,12 @@ Future<void> main(List<String> args) async {
     final p = Planner(directory: root);
     await p.load(legacy: legacy);
     await Desktop.initialize(p.preset);
-    if (Desktop.ready) {
-      await DesktopSession(p).start(args.contains('--silent'));
+    final session = Desktop.ready ? DesktopSession(p) : null;
+    if (session != null) {
+      await session.start(args.contains('--silent'));
       p.releases.automatic(p.autoUpdate);
     }
-    runApp(Dayloom(p));
+    runApp(Dayloom(p, hide: session?.hide));
     unawaited(Platform.isAndroid ? AndroidSync.connect(p) : p.connect());
   } catch (e) {
     if (Desktop.supported) await Desktop.showErrorWindow();
@@ -53,7 +54,8 @@ Future<void> main(List<String> args) async {
 
 class Dayloom extends StatelessWidget {
   final Planner planner;
-  const Dayloom(this.planner, {super.key});
+  final VoidCallback? hide;
+  const Dayloom(this.planner, {super.key, this.hide});
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: planner,
@@ -69,7 +71,12 @@ class Dayloom extends StatelessWidget {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       builder: (context, child) {
         if (Desktop.ready) {
-          return AppearanceFrame(planner, child: DesktopFrame(planner, child!));
+          return AppearanceFrame(
+            planner,
+            child: Overlay.wrap(
+              child: DesktopFrame(planner, child!, hide: hide),
+            ),
+          );
         }
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: context.dark
@@ -356,7 +363,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     ),
   );
   Widget empty(BuildContext c, bool filtered) => Padding(
-    padding: const EdgeInsets.only(top: 22, bottom: 70),
+    padding: const EdgeInsets.only(top: 22, bottom: 12),
     child: Column(
       children: [
         CustomPaint(size: const Size(186, 102), painter: Scene(c.dark)),
@@ -471,7 +478,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final count = items.where((e) => e.done).length;
     return ListView.builder(
       controller: scroll,
-      padding: EdgeInsets.only(right: scrollGutter(c), bottom: 24),
+      padding: EdgeInsets.only(right: scrollGutter(c), bottom: 12),
       itemCount: 2 + (items.isEmpty ? 1 : items.length),
       itemBuilder: (_, i) {
         if (i == 0) {
@@ -572,7 +579,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Expanded(
           child: ListView.builder(
             controller: scroll,
-            padding: EdgeInsets.only(right: scrollGutter(c), bottom: 24),
+            padding: EdgeInsets.only(right: scrollGutter(c), bottom: 12),
             itemCount: 1 + (list.isEmpty ? 1 : list.length),
             itemBuilder: (_, index) {
               if (index == 0) {
@@ -682,7 +689,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         desktop ? 30 : 16,
                         desktop ? 20 : 14,
                         (desktop ? 30 : 16) - scrollGutter(c),
-                        0,
+                        desktop ? 16 : 8,
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,

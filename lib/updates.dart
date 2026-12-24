@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const appVersion = '1.2.0';
+const appVersion = '1.2.1';
 const _repository = 'QianYuan1437/Dayloom';
 const _latest = 'https://api.github.com/repos/$_repository/releases/latest';
 

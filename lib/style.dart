@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'entry.dart';
+import 'scroll.dart';
 
 const teal = Color(0xff146b59);
 const gold = Color(0xffffcf71);
@@ -34,9 +35,12 @@ extension Palette on BuildContext {
   Color get ink => colors.onSurface;
   Color get green => colors.primary;
   Color get muted => colors.onSurfaceVariant;
-  Color get panelColor => Theme.of(this).scaffoldBackgroundColor.a < 1
-      ? colors.surface.withValues(alpha: dark ? .80 : .76)
-      : colors.surface;
+  Color get panelColor {
+    final opacity = Theme.of(this).scaffoldBackgroundColor.a;
+    // Preserve contrast for text, while the cards follow the backdrop.
+    return colors.surface.withValues(alpha: .55 + .45 * opacity);
+  }
+
   Color get line => colors.outlineVariant.withValues(alpha: dark ? .48 : .7);
   Color get mint => Color.alphaBlend(
     green.withValues(alpha: dark ? .18 : .11),
@@ -77,6 +81,11 @@ ThemeData theme(Brightness brightness, [int index = 0]) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    sliderTheme: SliderThemeData(
+      trackHeight: 4,
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+      showValueIndicator: ShowValueIndicator.onDrag,
+    ),
     scrollbarTheme: ScrollbarThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) {
         final active =
@@ -86,7 +95,7 @@ ThemeData theme(Brightness brightness, [int index = 0]) {
       }),
       thickness: const WidgetStatePropertyAll(6),
       crossAxisMargin: 2,
-      mainAxisMargin: 6,
+      mainAxisMargin: 10,
       minThumbLength: 36,
       radius: const Radius.circular(8),
     ),
@@ -123,8 +132,17 @@ ThemeData theme(Brightness brightness, [int index = 0]) {
       seed.withValues(alpha: dark ? .065 : .033),
       dark ? const Color(0xff101416) : const Color(0xfffafbfc),
     ),
-    tooltipTheme: const TooltipThemeData(
-      waitDuration: Duration(milliseconds: 400),
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 400),
+      showDuration: const Duration(seconds: 4),
+      constraints: const BoxConstraints(maxWidth: 300),
+      margin: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xff373942) : const Color(0xff30303a),
+        borderRadius: radius(10),
+      ),
+      textStyle: type(13, weight: FontWeight.w400, color: Colors.white),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: scheme.surface,
@@ -335,21 +353,50 @@ class RoundedChoice<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context;
+    final media = MediaQuery.of(c);
+    final room =
+        media.size.height - media.viewInsets.vertical - media.padding.vertical;
+    // MenuAnchor disables the inherited scroll behaviour. Keep its focus,
+    // positioning and dismissal, and give long choices their own viewport.
     return MenuAnchor(
+      clipBehavior: Clip.antiAlias,
       menuChildren: [
-        for (final item in options.entries)
-          MenuItemButton(
-            onPressed: () => onSelected(item.key),
-            leadingIcon: Icon(
-              item.key == value ? Icons.check_rounded : null,
-              size: 18,
-              color: c.green,
-            ),
-            child: Text(
-              item.value,
-              style: type(14, color: item.key == value ? c.green : c.ink),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: (room - 64).clamp(80.0, 302.0),
+          ),
+          child: ScrollConfiguration(
+            behavior: const DayloomScrollBehavior(),
+            child: SingleChildScrollView(
+              primary: false,
+              padding: EdgeInsets.only(right: options.length > 6 ? 15 : 8),
+              child: IntrinsicWidth(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final item in options.entries)
+                      MenuItemButton(
+                        onPressed: () => onSelected(item.key),
+                        leadingIcon: Icon(
+                          item.key == value ? Icons.check_rounded : null,
+                          size: 18,
+                          color: c.green,
+                        ),
+                        child: Text(
+                          item.value,
+                          style: type(
+                            14,
+                            color: item.key == value ? c.green : c.ink,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
+        ),
       ],
       builder: (context, menu, _) => Semantics(
         label: label,

@@ -131,12 +131,9 @@ class _AppearanceFrameState extends State<AppearanceFrame> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final alpha = switch (_applied) {
-      WindowEffect.solid => 1.0,
-      WindowEffect.mica => .26,
-      WindowEffect.acrylic => .44,
-      WindowEffect.transparent => context.dark ? .80 : .74,
-    };
+    final alpha = _applied == WindowEffect.solid
+        ? 1.0
+        : widget.planner.opacityPercent(context.dark) / 100;
     return _MaterialStatus(
       failed: _failed,
       child: Theme(
@@ -226,21 +223,89 @@ class AppearanceSettings extends StatelessWidget {
         ),
         if (desktop) ...[
           gap(10),
-          option(
-            '窗口材质',
-            RoundedChoice<WindowEffect>(
-              label: '窗口材质',
-              value: p.effect,
-              options: {for (final e in WindowEffect.values) e: e.label},
-              onSelected: (effect) => p.preferences(effect: effect),
+          Tooltip(
+            message: hint ?? '选择窗口背景材质。每种非纯色材质都可以单独调整不透明度。',
+            child: option(
+              '窗口材质',
+              RoundedChoice<WindowEffect>(
+                label: '窗口材质',
+                value: p.effect,
+                options: {for (final e in WindowEffect.values) e: e.label},
+                onSelected: (effect) => p.preferences(effect: effect),
+              ),
+              icon: hint == null
+                  ? null
+                  : Icon(
+                      Icons.info_outline_rounded,
+                      color: context.muted,
+                      size: 17,
+                    ),
             ),
           ),
-          if (hint != null) ...[
-            gap(8),
-            Text(hint, style: type(13, color: context.muted)),
+          if (p.effect != WindowEffect.solid) ...[
+            gap(6),
+            _BackgroundOpacity(p),
           ],
         ],
       ],
+    );
+  }
+}
+
+class _BackgroundOpacity extends StatelessWidget {
+  const _BackgroundOpacity(this.p);
+  final Planner p;
+
+  @override
+  Widget build(BuildContext context) {
+    final percent = p.opacityPercent(context.dark);
+    final disabled =
+        MediaQuery.highContrastOf(context) ||
+        context.dependOnInheritedWidgetOfExactType<_MaterialStatus>()?.failed ==
+            true;
+    return LayoutBuilder(
+      builder: (c, box) {
+        final narrow =
+            box.maxWidth < 360 || MediaQuery.textScalerOf(c).scale(14) > 18;
+        final label = Tooltip(
+          message: '向左拖动可透出更多背景。松开后自动保存当前材质的设置。',
+          child: Text('背景不透明度', style: type(15)),
+        );
+        final control = Row(
+          children: [
+            Expanded(
+              child: Slider(
+                min: 20,
+                max: 100,
+                divisions: 80,
+                value: percent.toDouble(),
+                label: '$percent%',
+                semanticFormatterCallback: (value) => '${value.round()}%',
+                onChanged: disabled
+                    ? null
+                    : (v) => p.setOpacity(v, preview: true),
+                onChangeEnd: disabled ? null : p.setOpacity,
+              ),
+            ),
+            Text('$percent%', style: type(14, color: c.green)),
+          ],
+        );
+        if (narrow) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [label, control],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: label),
+            SizedBox(
+              width: box.maxWidth.clamp(0.0, 480.0) * .60,
+              child: control,
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 /// Reserve a lane outside the cards so dragging never covers a control.
 double scrollGutter(BuildContext c) =>
-    MediaQuery.sizeOf(c).width >= 790 ? 14 : 8;
+    MediaQuery.sizeOf(c).width >= 790 ? 18 : 10;
 
 class DayloomScrollBehavior extends MaterialScrollBehavior {
   const DayloomScrollBehavior();
@@ -26,6 +26,9 @@ class DayloomScrollBehavior extends MaterialScrollBehavior {
         axisDirectionToAxis(details.direction) == Axis.horizontal;
     return Scrollbar(
       controller: details.controller,
+      scrollbarOrientation: horizontal
+          ? ScrollbarOrientation.bottom
+          : ScrollbarOrientation.right,
       thumbVisibility: desktop,
       thickness: desktop && !horizontal ? null : 3,
       child: MediaQuery.highContrastOf(context)
@@ -70,27 +73,48 @@ class _ScrollEdgesState extends State<_ScrollEdges> {
   @override
   Widget build(BuildContext context) {
     final axis = horizontal ? Alignment.centerRight : Alignment.bottomCenter;
+    // Mask only the scrolling layer. Painting a scaffold-coloured gradient
+    // over a translucent window would increase its alpha at the edges.
+    final content = Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        if (start > 0) edge(-axis, start),
+        if (end > 0) edge(axis, end),
+      ],
+    );
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (n) => update(n.metrics, n.depth),
       child: NotificationListener<ScrollNotification>(
         onNotification: (n) => update(n.metrics, n.depth),
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            widget.child,
-            if (start > 0) edge(-axis, start),
-            if (end > 0) edge(axis, end),
-          ],
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) {
+            final length = math.max(
+              1.0,
+              horizontal ? bounds.width : bounds.height,
+            );
+            final a = (start / length).clamp(0.0, .5);
+            final b = (end / length).clamp(0.0, .5);
+            return LinearGradient(
+              begin: -axis,
+              end: axis,
+              colors: [
+                a > 0 ? Colors.transparent : Colors.white,
+                Colors.white,
+                Colors.white,
+                b > 0 ? Colors.transparent : Colors.white,
+              ],
+              stops: [0, a, 1 - b, 1],
+            ).createShader(bounds);
+          },
+          child: content,
         ),
       ),
     );
   }
 
   Widget edge(Alignment alignment, double extent) {
-    final theme = Theme.of(context);
-    final tint = context.findAncestorWidgetOfExactType<Dialog>() != null
-        ? theme.colorScheme.surface
-        : theme.scaffoldBackgroundColor;
     final strength = extent / (horizontal ? 14 : 22);
     return Positioned.fill(
       child: IgnorePointer(
@@ -99,44 +123,32 @@ class _ScrollEdgesState extends State<_ScrollEdges> {
           child: SizedBox(
             width: horizontal ? extent : double.infinity,
             height: horizontal ? double.infinity : extent,
-            child: DecoratedBox(
-              position: DecorationPosition.foreground,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: -alignment,
-                  end: alignment,
-                  colors: [
-                    tint.withValues(alpha: 0),
-                    tint.withValues(alpha: .18 * tint.a * strength),
-                    tint.withValues(alpha: .94 * tint.a * strength),
-                  ],
-                ),
-              ),
-              // Only filter narrow edge strips. The centre stays sharp and
-              // neither gestures nor the scrollbar are composited into them.
-              child: Flex(
-                direction: horizontal ? Axis.horizontal : Axis.vertical,
-                verticalDirection: alignment.y < 0
-                    ? VerticalDirection.up
-                    : VerticalDirection.down,
-                textDirection: alignment.x < 0
-                    ? TextDirection.rtl
-                    : TextDirection.ltr,
-                children: [
-                  for (final sigma in const [.65, 1.5, 3.0])
-                    Expanded(
-                      child: ClipRect(
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(
-                            sigmaX: sigma * strength,
-                            sigmaY: sigma * strength,
-                          ),
-                          child: const SizedBox.expand(),
+            // BlendMode.src replaces pixels inside the isolated layer.
+            // In particular, empty rows stay fully transparent.
+            child: Flex(
+              direction: horizontal ? Axis.horizontal : Axis.vertical,
+              verticalDirection: alignment.y < 0
+                  ? VerticalDirection.up
+                  : VerticalDirection.down,
+              textDirection: alignment.x < 0
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+              children: [
+                for (final sigma in const [.65, 1.5, 3.0])
+                  Expanded(
+                    child: ClipRect(
+                      child: BackdropFilter(
+                        blendMode: BlendMode.src,
+                        filter: ui.ImageFilter.blur(
+                          tileMode: TileMode.decal,
+                          sigmaX: sigma * strength,
+                          sigmaY: sigma * strength,
                         ),
+                        child: const SizedBox.expand(),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:dayloom/desktop.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:dayloom/entry.dart';
@@ -10,6 +11,38 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('settings help appears only on hover, clear of bottom edge', (
+    t,
+  ) async {
+    final p = Planner();
+    await t.pumpWidget(Dayloom(p));
+    await t.pumpAndSettle();
+    await t.tap(find.text('设置'));
+    await t.pumpAndSettle();
+    final title = find.text('开机自启');
+    await t.ensureVisible(title);
+    await t.pumpAndSettle();
+    final tile = find.ancestor(
+      of: title,
+      matching: find.byType(SwitchListTile),
+    );
+    expect(t.getSize(tile).height, lessThanOrEqualTo(50));
+    final area = find
+        .ancestor(of: tile, matching: find.byType(Scrollable))
+        .first;
+    expect(t.getBottomLeft(area).dy, lessThanOrEqualTo(584));
+    const help = '登录系统时启动 Dayloom';
+    expect(find.text(help), findsNothing);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(t.getCenter(title));
+    await t.pump(const Duration(milliseconds: 600));
+    await t.pumpAndSettle();
+    expect(find.text(help), findsOneWidget);
+    await mouse.removePointer();
+    await t.pumpWidget(const SizedBox());
+    p.dispose();
+  });
   testWidgets('desktop title bar fits the minimum width', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 560);
@@ -18,10 +51,18 @@ void main() {
     Desktop.ready = true;
     addTearDown(() => Desktop.ready = false);
     final p = Planner();
-    await tester.pumpWidget(Dayloom(p));
+    var hidden = false;
+    await tester.pumpWidget(Dayloom(p, hide: () => hidden = true));
     await tester.pumpAndSettle();
     expect(find.byType(WindowCaption), findsOneWidget);
     expect(find.text('Dayloom'), findsOneWidget);
+    final tray = find.byTooltip('收起到托盘');
+    expect(
+      tester.getCenter(tray).dx,
+      lessThan(tester.getTopLeft(find.byType(WindowCaption)).dx),
+    );
+    await tester.tap(tray);
+    expect(hidden, isTrue);
     await tester.pumpWidget(const SizedBox());
     p.dispose();
   });

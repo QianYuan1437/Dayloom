@@ -28,6 +28,33 @@ String cloudState(Planner p) {
   return '已同步 · ${d.month}/${d.day} ${two(d.hour)}:${two(d.minute)}';
 }
 
+class _SettingSwitch extends StatelessWidget {
+  const _SettingSwitch({
+    required this.title,
+    required this.help,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title, help;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: help,
+    child: SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      visualDensity: VisualDensity.standard,
+      shape: RoundedRectangleBorder(borderRadius: radius(12)),
+      title: Text(title, style: type(15)),
+      value: value,
+      onChanged: onChanged,
+    ),
+  );
+}
+
 class Settings extends StatelessWidget {
   final Planner p;
   const Settings(this.p, {super.key});
@@ -199,14 +226,11 @@ class Settings extends StatelessWidget {
           ),
           gap(8),
           Divider(height: 1, color: c.line),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('关闭窗口时最小化到托盘', style: type(15)),
-            subtitle: Text(
-              Platform.isLinux
-                  ? '无托盘时最小化到任务栏，关闭此选项可直接退出'
-                  : '从托盘菜单可重新打开或退出 Dayloom',
-            ),
+          _SettingSwitch(
+            title: '关闭窗口时最小化到托盘',
+            help: Platform.isLinux
+                ? '无托盘时最小化到任务栏，关闭此选项可直接退出'
+                : '从托盘菜单可重新打开或退出 Dayloom',
             value: p.closeToTray,
             onChanged: (v) => p.preferences(tray: v),
           ),
@@ -243,22 +267,18 @@ class Settings extends StatelessWidget {
       if (p.syncError != null)
         Text(p.syncError!, style: TextStyle(color: c.colors.error)),
       if (cfg != null) ...[
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text('自动同步', style: type(15)),
-          subtitle: const Text('启动、恢复前台和修改日程后同步'),
+        _SettingSwitch(
+          title: '自动同步',
+          help: '启动、恢复前台和修改日程后同步',
           value: p.automatic,
           onChanged: (v) => p.preferences(auto: v),
         ),
         if (p.automatic) ...[
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('后台自动同步', style: type(15)),
-            subtitle: Text(
-              Platform.isAndroid
-                  ? '联网后由系统调度，最短间隔 15 分钟，省电模式下可能延后。'
-                  : '最小化或收起到托盘后，仍按设定间隔同步',
-            ),
+          _SettingSwitch(
+            title: '后台自动同步',
+            help: Platform.isAndroid
+                ? '联网后由系统调度，最短间隔 15 分钟，省电模式下可能延后。'
+                : '最小化或收起到托盘后，仍按设定间隔同步',
             value: p.background,
             onChanged: (v) => p.preferences(background: v),
           ),
@@ -280,9 +300,6 @@ class Settings extends StatelessWidget {
             width: compact ? 164 : 218,
           ),
         ],
-      ] else ...[
-        gap(6),
-        Text('连接私有存储桶，在不同设备间同步日程。', style: TextStyle(color: c.muted)),
       ],
       gap(12),
       Wrap(
@@ -295,19 +312,22 @@ class Settings extends StatelessWidget {
               icon: const Icon(Icons.sync_rounded),
               label: const Text('立即同步'),
             ),
-          FilledButton.tonal(
-            onPressed: p.busy
-                ? null
-                : () async {
-                    final next = await showDialog<OssConfig>(
-                      context: c,
-                      builder: (_) => ConnectionForm(cfg),
-                    );
-                    if (next != null && await p.configure(next)) {
-                      await p.sync();
-                    }
-                  },
-            child: Text(cfg == null ? '连接 OSS' : '修改配置'),
+          Tooltip(
+            message: cfg == null ? '连接私有存储桶，在不同设备间同步日程。' : '修改本机使用的存储桶、同步目录或密钥',
+            child: FilledButton.tonal(
+              onPressed: p.busy
+                  ? null
+                  : () async {
+                      final next = await showDialog<OssConfig>(
+                        context: c,
+                        builder: (_) => ConnectionForm(cfg),
+                      );
+                      if (next != null && await p.configure(next)) {
+                        await p.sync();
+                      }
+                    },
+              child: Text(cfg == null ? '连接 OSS' : '修改配置'),
+            ),
           ),
           if (cfg != null)
             TextButton(
@@ -330,10 +350,9 @@ class Settings extends StatelessWidget {
     ]);
     final updates = section(Icons.system_update_alt_rounded, '版本与更新', [
       if (Desktop.supported)
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text('自动检查更新', style: type(15)),
-          subtitle: const Text('启动时和运行期间每天检查 GitHub 正式版'),
+        _SettingSwitch(
+          title: '自动检查更新',
+          help: '启动时和运行期间每天检查 GitHub 正式版',
           value: p.autoUpdate,
           onChanged: (v) => p.preferences(updates: v),
         ),
@@ -393,7 +412,7 @@ class Settings extends StatelessWidget {
       ),
     ]);
     return SingleChildScrollView(
-      padding: EdgeInsets.only(right: scrollGutter(c), bottom: 24),
+      padding: EdgeInsets.only(right: scrollGutter(c), bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -459,17 +478,15 @@ class _StartupSwitchState extends State<StartupSwitch> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text('开机自启', style: type(15)),
-        subtitle: const Text('登录系统时启动 Dayloom'),
+      _SettingSwitch(
+        title: '开机自启',
+        help: '登录系统时启动 Dayloom',
         value: enabled ?? false,
         onChanged: saving || enabled == null ? null : update,
       ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text('开机时静默启动', style: type(15)),
-        subtitle: const Text('自动启动时收起到托盘，手动打开时显示窗口'),
+      _SettingSwitch(
+        title: '开机时静默启动',
+        help: '自动启动时收起到托盘，手动打开时显示窗口',
         value: enabled == true && silent,
         onChanged: saving || enabled != true
             ? null

@@ -140,7 +140,8 @@ class Startup {
 class DesktopFrame extends StatelessWidget {
   final Widget child;
   final Planner planner;
-  const DesktopFrame(this.planner, this.child, {super.key});
+  final VoidCallback? hide;
+  const DesktopFrame(this.planner, this.child, {super.key, this.hide});
   @override
   Widget build(BuildContext context) {
     final c = context;
@@ -181,6 +182,12 @@ class DesktopFrame extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: '收起到托盘',
+                    iconSize: 19,
+                    onPressed: hide,
+                    icon: const Icon(Icons.expand_more_rounded),
                   ),
                   SizedBox(
                     width: 162,

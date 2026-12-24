@@ -142,6 +142,11 @@ class DesktopSession with WindowListener, TrayListener {
       await quit();
       return;
     }
+    await hide();
+  }
+
+  Future<void> hide() async {
+    if (_quitting) return;
     if (await _hasTray()) {
       await windowManager.hide();
     } else {
