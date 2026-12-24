@@ -2,7 +2,7 @@
 
 Windows 11、Android 16 和 Ubuntu 24.04+ 的个人日程本。离线可用，支持用自己的阿里云 OSS 私有桶合并多台设备的记录。
 
-[下载最新版本](https://github.com/QianYuan1437/Dayloom/releases/latest) · [项目主页](https://qianyuan1437.github.io/Dayloom/) · [手机界面](docs/mobile.png) · [报告问题](https://github.com/QianYuan1437/Dayloom/issues)
+[下载最新版本](https://github.com/QianYuan1437/Dayloom/releases/latest) · [项目主页](https://qianyuan1437.github.io/Dayloom/) · [手机界面](docs/mobile.png) · [桌面设置](docs/settings.png) · [报告问题](https://github.com/QianYuan1437/Dayloom/issues)
 
 ![桌面界面，日程为演示数据](docs/desktop.png)
 
@@ -21,7 +21,15 @@ Windows 11、Android 16 和 Ubuntu 24.04+ 的个人日程本。离线可用，�
 - 选择日期，点「新建日程」或手机右上角的加号。填写标题、分类、时间和备注。支持全天、同日时间段以及按周批量创建 2、4、8 或 12 次。重复生成的日程可单独修改。
 - 时间重叠会提示。勾选圆圈标记完成，点日程卡片编辑或删除，删除后可在提示条中撤销。
 - 在周视图或月历上左右滑动，日期下的色点代表类别。在「记录」里按标题、备注、日期（如 `2026-12-24`）、类别和完成状态筛选。桌面快捷键为 Ctrl+N 新建、Ctrl+F 打开记录。
-- 在设置里选择 8 种主题色、浅色或深色模式，也可以跟随系统。可指定启动首页。Windows 和 Ubuntu 支持开机自启和四档启动窗口尺寸，下次启动时应用。日程按当地钟表时间记录，不自动跨时区换算。当前版本不提供系统闹钟或后台常驻服务。
+- 在设置里选择主题色、浅色或深色模式，也可以跟随系统。可指定启动首页。日程按当地钟表时间记录，不自动跨时区换算。
+
+## 桌面与外观
+
+- Windows 和 Ubuntu 可设置四档启动尺寸。关闭窗口默认收起到托盘，点击托盘菜单里的「显示 Dayloom」或再启动一次即可恢复。选择「退出 Dayloom」可结束进程。Ubuntu 需要 AppIndicator 支持，缺少托盘时窗口最小化到任务栏。
+- 在「设置 → 启动与窗口」启用「开机自启」后可切换「开机时静默启动」。新版首次开启自启时默认静默，已配置的旧启动项保留原行为。手动运行程序仍会显示窗口。
+- Windows 11 支持纯色、云母、亚克力和透明。Ubuntu 在支持合成的桌面显示透明背景，模糊取决于合成器。高对比度模式使用纯色并停用滚动边缘模糊。
+- 图标可跟随主题色，也可以单独选择八种颜色，桌面端联动标题栏、窗口与托盘图标。Android 选项作用于应用内图标。
+- 桌面默认启动时及运行中每 24 小时向 GitHub 查询一次正式版，可在「版本与更新」关闭。所有平台均可手动检查。发现新版后点击「打开发布页」下载安装，更新前请从托盘退出旧版。
 
 <a id="oss"></a>
 ## 多设备同步
@@ -55,7 +63,9 @@ Windows 11、Android 16 和 Ubuntu 24.04+ 的个人日程本。离线可用，�
 - Windows 优先使用安装目录下的 `UserData/planner.json`，首次运行时从旧版应用数据目录复制日程与偏好，保留原件。安装路径不可写且尚无日程文件时使用原用户目录。请安装在个人可写目录，分享便携包时勿包含 UserData。Android 和 Ubuntu 使用应用私有目录。退出应用后可备份日程文件。不同设备必须保留独立设备标识，迁移到另一设备请使用同步。
 - 连接凭证由 flutter_secure_storage 保存，传输采用 HTTPS 和 [OSS V4 请求签名](https://www.alibabacloud.com/help/en/oss/developer-reference/recommend-to-use-signature-version-4)。本地与桶内日程都是可读 JSON，未做端到端加密。请勿将凭证或个人日程上传到代码仓库。
 - 每台设备只写自己的 `<目录>/v1/devices/<设备标识>.json`。每次读取并合并所有设备快照，按记录 ID 和修改时间选择较新版本。时间相同时优先保留删除标记，其他冲突按规范化 JSON 排序决定。请打开设备自动校时。同一条记录的并发编辑不会逐字段合并。
-- 删除标记会保留，离线设备旧快照和桶内历史版本可能仍有原文。单份快照上限 16 MiB。自动同步在启动、恢复前台、修改后约 2 秒和运行中每 5 分钟触发。网络失败后本地记录保留，可以手动重试。OSS 可能产生存储、请求和流量费用。
+- 删除标记会保留，离线设备旧快照和桶内历史版本可能仍有原文。单份快照上限 16 MiB。自动同步在启动、恢复前台、修改后约 2 秒和设定的间隔触发。间隔可选 5、15、30 或 60 分钟。网络失败后本地记录保留，可以手动重试。OSS 可能产生存储、请求和流量费用。
+
+连接 OSS 后，在「自动同步」下可以单独关闭「后台自动同步」。Windows 和 Ubuntu 的后台同步需要进程仍在运行。Android 由系统在联网时调度，即使应用进程已被系统回收也可以重新启动任务。后台间隔至少 15 分钟，系统省电和网络条件可能导致延迟。手动强行停止后请重新打开应用。
 
 ## 开发和构建
 
@@ -70,6 +80,6 @@ flutter run
 
 - Windows 需要 Visual Studio C++ 桌面开发和 Inno Setup 6。运行 `flutter build windows --release` 后，执行 `./tool/package-windows.ps1 -CrtDirectory "<Visual Studio 的 x64 CRT 可再发行文件目录>" -Compiler "<ISCC.exe 路径>"`。
 - Android 使用 JDK 21 和 Android SDK 36。开发可用 `flutter build apk --debug`。发布时用环境变量 `DAYLOOM_KEYSTORE` 指向别名为 dayloom 的专属签名文件，`DAYLOOM_KEY_PASSWORD` 提供密码，执行 `flutter build apk --release`。签名材料须在项目外保存并独立备份。
-- Linux 构建依赖见 [Ubuntu workflow](.github/workflows/linux.yml)。执行 `flutter build linux --release` 和 `bash tool/package-linux.sh`。工作流会在 Ubuntu 24.04 上运行测试、构建、安装并在 Xvfb 下验证首帧和二次启动。
+- Linux 构建依赖见 [Ubuntu workflow](.github/workflows/linux.yml)。执行 `flutter build linux --release` 和 `bash tool/package-linux.sh`。工作流会在 Ubuntu 24.04 上运行测试、构建、安装并在 Xvfb 和测试托盘服务下验证静默启动、AppIndicator 注册、关闭隐藏和二次启动恢复。
 
 同步测试使用模拟存储桶和固定签名向量，无需真实凭证。截图中的日程仅为示例，首次启动时本机日程为空。
