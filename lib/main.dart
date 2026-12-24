@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 import 'calendar.dart';
+import 'desktop.dart';
+import 'storage.dart';
 import 'editor.dart';
 import 'entry.dart';
 import 'planner.dart';
@@ -14,8 +16,13 @@ import 'style.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
-    final p = Planner(directory: await getApplicationSupportDirectory());
-    await p.load();
+    final legacy = await getApplicationSupportDirectory();
+    final root = Platform.isWindows
+        ? await chooseStorage(File(Platform.resolvedExecutable).parent, legacy)
+        : legacy;
+    final p = Planner(directory: root);
+    await p.load(legacy: legacy);
+    await Desktop.initialize(p.preset);
     runApp(Dayloom(p));
     unawaited(p.connect());
   } catch (e) {
@@ -44,12 +51,21 @@ class Dayloom extends StatelessWidget {
     builder: (c, _) => MaterialApp(
       title: 'Dayloom',
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
+      theme: theme(Brightness.light, planner.accentIndex),
+      darkTheme: theme(Brightness.dark, planner.accentIndex),
       themeMode: planner.mode,
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) {
+        if (Desktop.ready) return DesktopFrame(child!);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: context.dark
+              ? SystemUiOverlayStyle.light
+              : SystemUiOverlayStyle.dark,
+          child: child!,
+        );
+      },
       home: Home(planner),
     ),
   );
@@ -83,6 +99,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    page = p.startPage;
     WidgetsBinding.instance.addObserver(this);
     ticker = Timer.periodic(const Duration(minutes: 1), (_) => updateDay());
   }
@@ -202,31 +219,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Expanded(
           child: ListView(
             children: [
-              gap(32),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Image.asset('assets/dayloom.png', width: 36, height: 36),
-                  gap(10),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        'Dayloom',
-                        style: type(22, weight: FontWeight.w800),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              gap(34),
+              gap(23),
               FilledButton.icon(
                 onPressed: edit,
                 icon: const Icon(Icons.add_rounded),
                 label: Text('新建日程', style: type(15)),
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
               ),
-              gap(30),
+              gap(20),
               for (int i = 0; i < 4; i++)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
@@ -394,7 +394,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 gap(3),
                 Text(
                   title,
-                  style: type(desktop ? 31 : 25, weight: FontWeight.w800),
+                  style: type(desktop ? 27 : 24, weight: FontWeight.w700),
                 ),
               ],
             ),
@@ -609,16 +609,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         child: Scaffold(
           bottomNavigationBar: desktop
               ? null
-              : NavigationBar(
-                  selectedIndex: page,
-                  onDestinationSelected: jump,
-                  destinations: [
-                    for (int i = 0; i < 4; i++)
-                      NavigationDestination(
-                        icon: Icon(icons[i]),
-                        label: labels[i],
-                      ),
-                  ],
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                  child: ClipRRect(
+                    borderRadius: radius(25),
+                    child: NavigationBar(
+                      selectedIndex: page,
+                      onDestinationSelected: jump,
+                      destinations: [
+                        for (int i = 0; i < 4; i++)
+                          NavigationDestination(
+                            icon: Icon(icons[i]),
+                            label: labels[i],
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
           body: SafeArea(
             child: Row(
@@ -630,7 +636,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       constraints: BoxConstraints(maxWidth: wide ? 1250 : 850),
                       padding: EdgeInsets.fromLTRB(
                         desktop ? 30 : 16,
-                        desktop ? 28 : 17,
+                        desktop ? 20 : 14,
                         desktop ? 30 : 16,
                         0,
                       ),

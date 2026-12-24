@@ -218,17 +218,14 @@ class _EditorState extends State<Editor> {
                 ),
               if (original == null) ...[
                 gap(10),
-                DropdownButtonFormField<int>(
-                  initialValue: repeat,
-                  isExpanded: true,
-                  items: [
+                RoundedChoice<int>(
+                  label: '重复安排',
+                  value: repeat,
+                  options: {
                     for (final n in [1, 2, 4, 8, 12])
-                      DropdownMenuItem(
-                        value: n,
-                        child: Text(n == 1 ? '不重复' : '每周一次，共 $n 次'),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => repeat = v!),
+                      n: n == 1 ? '不重复' : '每周一次，共 $n 次',
+                  },
+                  onSelected: (v) => setState(() => repeat = v),
                 ),
                 if (repeat > 1)
                   Padding(

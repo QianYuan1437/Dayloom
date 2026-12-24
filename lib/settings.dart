@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'desktop.dart';
 import 'entry.dart';
 import 'planner.dart';
 import 'oss.dart';
@@ -30,152 +31,348 @@ class Settings extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context;
     final cfg = p.config;
-    return ListView(
-      children: [
-        panel(
-          c,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    final compact = MediaQuery.sizeOf(c).width < 600;
+    Widget section(IconData icon, String title, List<Widget> rows) => panel(
+      c,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  borderRadius: radius(12),
+                  color: c.mint,
+                ),
+                child: Icon(icon, size: 20, color: c.green),
+              ),
+              gap(11),
+              Expanded(child: Text(title, style: type(17))),
+            ],
+          ),
+          gap(12),
+          ...rows,
+        ],
+      ),
+      padding: compact ? 16 : 20,
+    );
+    Widget setting(String label, Widget control, {double width = 200}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final caption = Text(label, style: type(15));
+              if (box.maxWidth < width + 112 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 18) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [caption, gap(7), control],
+                );
+              }
+              return Row(
                 children: [
-                  CircleAvatar(
-                    backgroundColor: c.mint,
-                    child: Icon(Icons.cloud_outlined, color: c.green),
-                  ),
+                  Expanded(child: caption),
                   gap(12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('阿里云 OSS', style: type(18)),
-                        Text(cloudState(p), style: type(13, color: c.muted)),
-                      ],
+                  SizedBox(width: width, child: control),
+                ],
+              );
+            },
+          ),
+        );
+    final appearance = section(Icons.palette_outlined, '外观', [
+      setting(
+        '显示模式',
+        RoundedChoice<ThemeMode>(
+          label: '显示模式',
+          value: p.mode,
+          options: const {
+            ThemeMode.system: '跟随系统',
+            ThemeMode.light: '浅色',
+            ThemeMode.dark: '深色',
+          },
+          onSelected: (mode) => p.preferences(theme: mode),
+        ),
+        width: compact ? 164 : 218,
+      ),
+      gap(10),
+      Text('主题色', style: type(15)),
+      gap(10),
+      LayoutBuilder(
+        builder: (context, box) {
+          final count = box.maxWidth >= 600
+              ? 8
+              : box.maxWidth >= 254
+              ? 4
+              : 2;
+          return Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (int i = 0; i < palettes.length; i++)
+                SizedBox(
+                  width: (box.maxWidth - 8 * (count - 1)) / count,
+                  child: Semantics(
+                    selected: i == p.accentIndex,
+                    button: true,
+                    label: palettes[i].$1,
+                    child: Tooltip(
+                      message: palettes[i].$1,
+                      child: Material(
+                        color: palettes[i].$2.withValues(
+                          alpha: c.dark ? .22 : .10,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: radius(14),
+                          side: BorderSide(
+                            color: i == p.accentIndex
+                                ? c.green
+                                : Colors.transparent,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: InkWell(
+                          borderRadius: radius(14),
+                          onTap: () => p.preferences(accent: i),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            child: Column(
+                              children: [
+                                CircleAvatar(
+                                  radius: 12,
+                                  backgroundColor: palettes[i].$2,
+                                  child: i == p.accentIndex
+                                      ? const Icon(
+                                          Icons.check_rounded,
+                                          size: 17,
+                                          color: Colors.white,
+                                        )
+                                      : null,
+                                ),
+                                gap(4),
+                                Text(palettes[i].$1, style: type(12)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  if (p.busy)
-                    const SizedBox.square(
-                      dimension: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                ],
-              ),
-              gap(),
-              if (cfg != null)
-                SelectableText(
-                  '${cfg.bucket}  /  ${cfg.prefix}   ·   ${cfg.region}',
                 ),
-              if (p.syncError != null)
-                Text(p.syncError!, style: TextStyle(color: c.colors.error)),
-              if (cfg == null)
-                Text(
-                  '在每台设备上连接同一私有桶和目录，即可合并日程。未连接时，所有操作都保存在本机。',
-                  style: TextStyle(height: 1.65, color: c.muted),
-                ),
-              if (cfg != null)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('自动同步'),
-                  subtitle: const Text('启动、回到前台、修改后和运行期间每 5 分钟同步。'),
-                  value: p.automatic,
-                  onChanged: (v) => p.preferences(auto: v),
-                ),
-              gap(),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (cfg != null)
-                    FilledButton.icon(
-                      onPressed: p.busy ? null : p.sync,
-                      icon: const Icon(Icons.sync_rounded),
-                      label: const Text('立即同步'),
-                    ),
-                  FilledButton.tonal(
-                    onPressed: p.busy
-                        ? null
-                        : () async {
-                            final next = await showDialog<OssConfig>(
-                              context: c,
-                              builder: (_) => ConnectionForm(cfg),
-                            );
-                            if (next != null && await p.configure(next)) {
-                              await p.sync();
-                            }
-                          },
-                    child: Text(cfg == null ? '连接 OSS' : '修改配置'),
-                  ),
-                  if (cfg != null)
-                    TextButton(
-                      onPressed: p.busy
-                          ? null
-                          : () async {
-                              if (await confirm(
-                                c,
-                                '断开同步',
-                                '清除本机的连接凭证，保留本地和云端全部日程。',
-                                '断开',
-                              )) {
-                                await p.configure(null);
-                              }
-                            },
-                      child: const Text('断开连接'),
-                    ),
-                ],
-              ),
             ],
+          );
+        },
+      ),
+    ]);
+    final startup = section(
+      Icons.rocket_launch_outlined,
+      Desktop.supported ? '启动与窗口' : '启动设置',
+      [
+        setting(
+          '默认页面',
+          RoundedChoice<int>(
+            label: '默认页面',
+            value: p.startPage,
+            options: const {0: '日程', 1: '月历', 2: '记录'},
+            onSelected: (i) => p.preferences(page: i),
           ),
+          width: compact ? 164 : 218,
         ),
-        gap(),
+        if (Desktop.supported) ...[
+          setting(
+            '启动窗口尺寸',
+            RoundedChoice<WindowPreset>(
+              label: '启动窗口尺寸',
+              value: p.preset,
+              options: {
+                for (final option in WindowPreset.values)
+                  option: option.description,
+              },
+              onSelected: (v) => p.preferences(window: v),
+            ),
+            width: 218,
+          ),
+          gap(8),
+          Divider(height: 1, color: c.line),
+          const StartupSwitch(),
+        ],
+      ],
+    );
+    final cloud = section(Icons.cloud_outlined, '阿里云 OSS', [
+      Row(
+        children: [
+          if (p.busy)
+            const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            dot(
+              p.syncError != null
+                  ? c.colors.error
+                  : cfg == null
+                  ? c.muted
+                  : c.green,
+            ),
+          gap(8),
+          Expanded(
+            child: Text(cloudState(p), style: type(14, color: c.muted)),
+          ),
+        ],
+      ),
+      if (cfg != null) ...[
+        gap(6),
+        SelectableText('${cfg.bucket}  /  ${cfg.prefix}   ·   ${cfg.region}'),
+      ],
+      if (p.syncError != null)
+        Text(p.syncError!, style: TextStyle(color: c.colors.error)),
+      if (cfg != null) ...[
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('自动同步', style: type(15)),
+          subtitle: const Text('启动、恢复前台和修改日程后同步'),
+          value: p.automatic,
+          onChanged: (v) => p.preferences(auto: v),
+        ),
+        if (p.automatic)
+          setting(
+            '定时同步间隔',
+            RoundedChoice<int>(
+              label: '定时同步间隔',
+              value: p.syncMinutes,
+              options: const {5: '5 分钟', 15: '15 分钟', 30: '30 分钟', 60: '1 小时'},
+              onSelected: (v) => p.preferences(minutes: v),
+            ),
+            width: compact ? 164 : 218,
+          ),
+      ] else ...[
+        gap(6),
+        Text('连接私有存储桶，在不同设备间同步日程。', style: TextStyle(color: c.muted)),
+      ],
+      gap(12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (cfg != null)
+            FilledButton.icon(
+              onPressed: p.busy ? null : p.sync,
+              icon: const Icon(Icons.sync_rounded),
+              label: const Text('立即同步'),
+            ),
+          FilledButton.tonal(
+            onPressed: p.busy
+                ? null
+                : () async {
+                    final next = await showDialog<OssConfig>(
+                      context: c,
+                      builder: (_) => ConnectionForm(cfg),
+                    );
+                    if (next != null && await p.configure(next)) {
+                      await p.sync();
+                    }
+                  },
+            child: Text(cfg == null ? '连接 OSS' : '修改配置'),
+          ),
+          if (cfg != null)
+            TextButton(
+              onPressed: p.busy
+                  ? null
+                  : () async {
+                      if (await confirm(
+                        c,
+                        '断开同步',
+                        '清除本机的连接凭证，保留本地和云端全部日程。',
+                        '断开',
+                      )) {
+                        await p.configure(null);
+                      }
+                    },
+              child: const Text('断开连接'),
+            ),
+        ],
+      ),
+    ]);
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        appearance,
+        gap(14),
+        startup,
+        gap(14),
+        cloud,
+        gap(14),
         panel(
           c,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
             children: [
-              Text('外观', style: type(18)),
+              Image.asset('assets/dayloom.png', width: 34),
               gap(10),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final m in ThemeMode.values)
-                    ChoiceChip(
-                      label: Text(['跟随系统', '浅色', '深色'][m.index]),
-                      selected: m == p.mode,
-                      onSelected: (_) => p.preferences(theme: m),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        gap(),
-        panel(
-          c,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('日织 Dayloom  1.0.0', style: type(17)),
-              gap(10),
-              SelectableText(
-                '本机共 ${p.entries.length} 条日程。时间按当地钟表显示，跨时区不换算。\n\n本机数据目录\n${p.directory?.path ?? "测试模式"}',
-                style: TextStyle(color: c.muted, height: 1.5),
-              ),
-              gap(),
+              Expanded(child: Text('Dayloom  1.1.0', style: type(15))),
               TextButton(
                 onPressed: () => showLicensePage(
                   context: c,
                   applicationName: 'Dayloom',
-                  applicationVersion: '1.0.0',
+                  applicationVersion: '1.1.0',
                 ),
                 child: const Text('开源许可'),
               ),
             ],
           ),
+          padding: 14,
         ),
-        gap(90),
       ],
     );
   }
+}
+
+class StartupSwitch extends StatefulWidget {
+  const StartupSwitch({super.key});
+  @override
+  State<StartupSwitch> createState() => _StartupSwitchState();
+}
+
+class _StartupSwitchState extends State<StartupSwitch> {
+  bool? enabled;
+  bool saving = false;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final result = await Startup.enabled();
+      if (mounted) setState(() => enabled = result);
+    } catch (_) {
+      if (mounted) message(context, '无法读取系统启动项');
+    }
+  }
+
+  Future<void> update(bool value) async {
+    setState(() => saving = true);
+    try {
+      await Startup.set(value);
+      if (mounted) setState(() => enabled = value);
+    } catch (_) {
+      if (mounted) message(context, '修改开机自启失败，请检查系统权限');
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text('开机自启', style: type(15)),
+    subtitle: Text(
+      '登录系统时打开 Dayloom',
+      style: type(13, color: context.muted, weight: FontWeight.w400),
+    ),
+    value: enabled ?? false,
+    onChanged: saving || enabled == null ? null : update,
+  );
 }
 
 class ConnectionForm extends StatefulWidget {
@@ -189,7 +386,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
   late final fields = [
     widget.c?.bucket,
     widget.c?.region,
-    widget.c?.prefix ?? 'dayloom',
+    widget.c?.prefix ?? 'Dayloom',
     widget.c?.accessKeyId,
     widget.c?.accessKeySecret,
   ].map((s) => TextEditingController(text: s)).toList();
@@ -287,7 +484,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
                     hintText: [
                       'my-bucket',
                       'cn-hangzhou',
-                      'dayloom',
+                      'Dayloom',
                       '',
                       '',
                     ][i],

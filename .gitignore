@@ -54,3 +54,5 @@ signing.properties
 key.properties
 /installer/output/
 /android/.kotlin/
+
+UserData/

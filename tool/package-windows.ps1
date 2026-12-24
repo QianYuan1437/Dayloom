@@ -10,7 +10,8 @@ New-Item -ItemType Directory -Force dist | Out-Null
 foreach ($name in @('msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll')) {
     Copy-Item -LiteralPath (Join-Path $CrtDirectory $name) -Destination $bundle
 }
-Compress-Archive -Path "$bundle/*" -DestinationPath dist/Dayloom-windows-x64.zip -Force
+$files = Get-ChildItem -LiteralPath $bundle | Where-Object { $_.Name -ne 'UserData' }
+Compress-Archive -LiteralPath $files.FullName -DestinationPath dist/Dayloom-windows-x64.zip -Force
 & $Compiler /Qp installer/dayloom.iss
 if ($LASTEXITCODE) { throw 'Inno Setup failed' }
 

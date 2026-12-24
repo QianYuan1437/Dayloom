@@ -3,6 +3,16 @@ import 'entry.dart';
 
 const teal = Color(0xff146b59);
 const gold = Color(0xffffcf71);
+const palettes = [
+  ('松绿', teal),
+  ('海蓝', Color(0xff3769ba)),
+  ('靛紫', Color(0xff6756b6)),
+  ('湖青', Color(0xff087d8d)),
+  ('浅金', Color(0xff996b0b)),
+  ('暖橙', Color(0xffb9541d)),
+  ('玫红', Color(0xffb03360)),
+  ('石墨', Color(0xff526170)),
+];
 const accents = [
   Color(0xff3973cc),
   Color(0xffd67b36),
@@ -22,50 +32,101 @@ extension Palette on BuildContext {
   ColorScheme get colors => Theme.of(this).colorScheme;
   bool get dark => colors.brightness == Brightness.dark;
   Color get ink => colors.onSurface;
-  Color get muted => dark ? const Color(0xffa1b7b1) : const Color(0xff62736e);
   Color get green => colors.primary;
-  Color get line => dark ? const Color(0xff334641) : const Color(0xffe2eae6);
-  Color get mint => dark ? const Color(0xff254d42) : const Color(0xffdef1e8);
+  Color get muted => colors.onSurfaceVariant;
+  Color get line => colors.outlineVariant.withValues(alpha: dark ? .48 : .7);
+  Color get mint => Color.alphaBlend(
+    green.withValues(alpha: dark ? .18 : .11),
+    colors.surface,
+  );
   Color accent(int i) =>
       dark ? Color.lerp(accents[i], Colors.white, .32)! : accents[i];
 }
 
-ThemeData theme(Brightness brightness) {
+ThemeData theme(Brightness brightness, [int index = 0]) {
   final dark = brightness == Brightness.dark;
-  final scheme = ColorScheme.fromSeed(seedColor: teal, brightness: brightness)
-      .copyWith(
-        primary: dark ? const Color(0xff8ee0c2) : teal,
-        surface: dark ? const Color(0xff1d2c29) : Colors.white,
-        onSurface: dark ? const Color(0xffedf6f3) : const Color(0xff1a322c),
-      );
+  final seed = palettes[index].$2;
+  final base = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+  final scheme = base.copyWith(
+    primary: dark ? Color.lerp(seed, Colors.white, .57)! : seed,
+    onPrimary: dark ? const Color(0xff121617) : Colors.white,
+    surface: dark
+        ? Color.alphaBlend(seed.withValues(alpha: .09), const Color(0xff1b2023))
+        : Colors.white,
+  );
+  final outline = BorderSide(
+    color: scheme.outlineVariant.withValues(alpha: dark ? .5 : .74),
+  );
+  final shape = RoundedRectangleBorder(borderRadius: radius(16));
+  final button = ButtonStyle(
+    shape: WidgetStatePropertyAll(shape),
+    minimumSize: const WidgetStatePropertyAll(Size(48, 42)),
+  );
+  final menu = MenuStyle(
+    backgroundColor: WidgetStatePropertyAll(scheme.surface),
+    surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+    shape: WidgetStatePropertyAll(shape),
+    side: WidgetStatePropertyAll(outline),
+    elevation: const WidgetStatePropertyAll(5),
+    padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
+    maximumSize: const WidgetStatePropertyAll(Size(double.infinity, 340)),
+  );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    menuTheme: MenuThemeData(style: menu),
+    dropdownMenuTheme: DropdownMenuThemeData(menuStyle: menu),
+    popupMenuTheme: PopupMenuThemeData(
+      color: scheme.surface,
+      shape: shape.copyWith(side: outline),
+    ),
+    menuButtonTheme: MenuButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(148, 44)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: radius(11)),
+        ),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(style: button),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: button.copyWith(side: WidgetStatePropertyAll(outline)),
+    ),
+    textButtonTheme: TextButtonThemeData(style: button),
+    chipTheme: ChipThemeData(
+      shape: RoundedRectangleBorder(borderRadius: radius(12)),
+      side: outline,
+    ),
     fontFamilyFallback: const [
       'Microsoft YaHei UI',
       'Noto Sans CJK SC',
       'Noto Sans SC',
       'sans-serif',
     ],
-    scaffoldBackgroundColor: dark
-        ? const Color(0xff12201d)
-        : const Color(0xfff5f8f6),
+    scaffoldBackgroundColor: Color.alphaBlend(
+      seed.withValues(alpha: dark ? .065 : .033),
+      dark ? const Color(0xff101416) : const Color(0xfffafbfc),
+    ),
     tooltipTheme: const TooltipThemeData(
       waitDuration: Duration(milliseconds: 400),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: scheme.surface,
       height: 68,
-      indicatorColor: dark ? const Color(0xff254d42) : const Color(0xffdef1e8),
+      indicatorColor: scheme.primary.withValues(alpha: dark ? .2 : .12),
     ),
-    dialogTheme: DialogThemeData(backgroundColor: scheme.surface),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: radius(23)),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: dark ? const Color(0xff15221f) : const Color(0xfff3f6f4),
-      border: OutlineInputBorder(
-        borderRadius: radius(15),
-        borderSide: BorderSide.none,
+      fillColor: scheme.surfaceContainerLow,
+      enabledBorder: OutlineInputBorder(
+        borderRadius: radius(16),
+        borderSide: outline,
       ),
+      border: OutlineInputBorder(borderRadius: radius(15), borderSide: outline),
       focusedBorder: OutlineInputBorder(
         borderRadius: radius(15),
         borderSide: BorderSide(color: scheme.primary, width: 1.5),
@@ -82,8 +143,15 @@ BorderRadius radius([double r = 22]) => BorderRadius.circular(r);
 TextStyle type(
   double size, {
   Color? color,
-  FontWeight weight = FontWeight.w600,
-}) => TextStyle(fontSize: size, color: color, fontWeight: weight);
+  FontWeight weight = FontWeight.w500,
+}) => TextStyle(
+  fontSize: size,
+  height: 1.38,
+  color: color,
+  fontWeight: size >= 16 && weight == FontWeight.w500
+      ? FontWeight.w600
+      : weight,
+);
 Widget panel(
   BuildContext c,
   Widget child, {
@@ -234,4 +302,67 @@ class Scene extends CustomPainter {
 
   @override
   bool shouldRepaint(Scene old) => old.dark != dark;
+}
+
+class RoundedChoice<T> extends StatelessWidget {
+  const RoundedChoice({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onSelected,
+  });
+  final String label;
+  final T value;
+  final Map<T, String> options;
+  final ValueChanged<T> onSelected;
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    return MenuAnchor(
+      menuChildren: [
+        for (final item in options.entries)
+          MenuItemButton(
+            onPressed: () => onSelected(item.key),
+            leadingIcon: Icon(
+              item.key == value ? Icons.check_rounded : null,
+              size: 18,
+              color: c.green,
+            ),
+            child: Text(
+              item.value,
+              style: type(14, color: item.key == value ? c.green : c.ink),
+            ),
+          ),
+      ],
+      builder: (context, menu, _) => Semantics(
+        label: label,
+        expanded: menu.isOpen,
+        child: OutlinedButton(
+          onPressed: menu.isOpen ? menu.close : () => menu.open(),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: c.ink,
+            backgroundColor: menu.isOpen
+                ? c.mint
+                : c.colors.surfaceContainerLow,
+            side: BorderSide(color: menu.isOpen ? c.green : c.line),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          ),
+          child: Row(
+            children: [
+              Expanded(child: Text(options[value]!, style: type(14))),
+              gap(6),
+              Icon(
+                menu.isOpen
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded,
+                size: 19,
+                color: c.muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

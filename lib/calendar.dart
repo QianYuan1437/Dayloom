@@ -31,7 +31,7 @@ class CalendarGrid extends StatelessWidget {
       final other = !week && day.month != selected.month;
       final items = byDay[day] ?? [];
       final color = active
-          ? Colors.white
+          ? c.colors.onPrimary
           : day == today
           ? c.green
           : other
@@ -43,7 +43,7 @@ class CalendarGrid extends StatelessWidget {
           padding: EdgeInsets.all(week ? 2 : 1),
           child: Material(
             color: active
-                ? teal
+                ? c.green
                 : day == today
                 ? c.mint
                 : Colors.transparent,
@@ -72,7 +72,9 @@ class CalendarGrid extends StatelessWidget {
                           weekdays[day.weekday - 1],
                           style: type(
                             12,
-                            color: active ? Colors.white70 : c.muted,
+                            color: active
+                                ? c.colors.onPrimary.withValues(alpha: .85)
+                                : c.muted,
                           ),
                         ),
                         gap(6),
@@ -102,7 +104,12 @@ class CalendarGrid extends StatelessWidget {
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 1,
                                 ),
-                                child: dot(active ? gold : c.accent(i), 4),
+                                child: dot(
+                                  active
+                                      ? (c.dark ? c.colors.onPrimary : gold)
+                                      : c.accent(i),
+                                  4,
+                                ),
                               ),
                           ],
                         ),

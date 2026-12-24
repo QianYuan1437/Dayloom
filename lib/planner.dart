@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'entry.dart';
+import 'desktop.dart';
+import 'storage.dart';
 import 'oss.dart';
 
 typedef RowData = Map<String, dynamic>;
@@ -25,6 +27,10 @@ class Planner extends ChangeNotifier {
   List<Entry> _entries = [];
   List<Entry> get entries => _entries;
   ThemeMode mode = ThemeMode.system;
+  WindowPreset preset = WindowPreset.standard;
+  int accentIndex = 0;
+  int startPage = 0;
+  int syncMinutes = 5;
   bool automatic = true, busy = false, pending = false;
   OssConfig? config;
   String? syncError, storageError;
@@ -34,11 +40,14 @@ class Planner extends ChangeNotifier {
   RandomAccessFile? _lock;
 
   File get _file => File('${directory!.path}/planner.json');
-  Future<void> load() async {
+  Future<void> load({Directory? legacy}) async {
     final dir = directory!;
     await dir.create(recursive: true);
     _lock = await File('${dir.path}/planner.lock').open(mode: FileMode.append);
     await _lock!.lock(FileLock.exclusive);
+    if (legacy != null && legacy.path != dir.path) {
+      await migrateLegacy(dir, legacy);
+    }
     if (await _file.exists()) {
       final json = jsonDecode(await _file.readAsString()) as RowData;
       if (json['version'] != 1) {
@@ -46,6 +55,16 @@ class Planner extends ChangeNotifier {
       }
       device = json['device'] as String;
       mode = ThemeMode.values.byName(json['theme']);
+      preset =
+          WindowPreset.values
+              .where((x) => x.name == json['window'])
+              .firstOrNull ??
+          WindowPreset.standard;
+      accentIndex = (json['accent'] as int? ?? 0).clamp(0, 7);
+      startPage = (json['startPage'] as int? ?? 0).clamp(0, 2);
+      if ([5, 15, 30, 60].contains(json['minutes'])) {
+        syncMinutes = json['minutes'];
+      }
       automatic = json['auto'] as bool;
       pending = json['pending'] as bool;
       lastSync = DateTime.tryParse(json['last'] ?? '');
@@ -69,9 +88,19 @@ class Planner extends ChangeNotifier {
     } catch (_) {
       syncError = '无法读取安全存储，请解锁系统密钥环后重新打开应用。';
     }
-    _periodic = Timer.periodic(const Duration(minutes: 5), (_) => refresh());
+    _scheduleRefresh();
     notifyListeners();
     refresh();
+  }
+
+  void _scheduleRefresh() {
+    _periodic?.cancel();
+    if (config != null && automatic) {
+      _periodic = Timer.periodic(
+        Duration(minutes: syncMinutes),
+        (_) => refresh(),
+      );
+    }
   }
 
   void refresh() {
@@ -102,6 +131,7 @@ class Planner extends ChangeNotifier {
         );
       }
       config = c;
+      _scheduleRefresh();
       lastSync = null;
       pending = true;
       syncError = null;
@@ -145,9 +175,21 @@ class Planner extends ChangeNotifier {
     _debounce = Timer(const Duration(seconds: 2), refresh);
   }
 
-  void preferences({ThemeMode? theme, bool? auto}) {
+  void preferences({
+    ThemeMode? theme,
+    bool? auto,
+    int? accent,
+    int? page,
+    WindowPreset? window,
+    int? minutes,
+  }) {
+    preset = window ?? preset;
+    accentIndex = accent ?? accentIndex;
+    startPage = page ?? startPage;
+    syncMinutes = minutes ?? syncMinutes;
     mode = theme ?? mode;
     automatic = auto ?? automatic;
+    if (auto != null || minutes != null) _scheduleRefresh();
     _save();
     if (auto == true) {
       refresh();
@@ -161,6 +203,10 @@ class Planner extends ChangeNotifier {
           'version': 1,
           'device': device,
           'theme': mode.name,
+          'accent': accentIndex,
+          'startPage': startPage,
+          'window': preset.name,
+          'minutes': syncMinutes,
           'auto': automatic,
           'last': lastSync?.toIso8601String(),
           'pending': pending,

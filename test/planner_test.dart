@@ -111,6 +111,7 @@ void main() {
       await t.pumpAndSettle();
       Future<void> tap(Finder f) async {
         await t.ensureVisible(f.first);
+        await t.pumpAndSettle();
         await t.tap(f.first);
         await t.pumpAndSettle();
       }
@@ -138,6 +139,7 @@ void main() {
       await tap(find.text('撤销'));
       expect(p.entries.single.done, true);
       await tap(find.text('设置'));
+      await tap(find.text('跟随系统'));
       await tap(find.text('深色'));
       expect(p.mode, ThemeMode.dark);
       await tap(find.text('连接 OSS'));
