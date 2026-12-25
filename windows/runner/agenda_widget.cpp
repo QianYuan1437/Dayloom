@@ -27,7 +27,7 @@ using flutter::EncodableValue;
 using Channel = flutter::MethodChannel<EncodableValue>;
 
 constexpr wchar_t kClass[] = L"DayloomAgendaWidget";
-constexpr float kHeader = 86, kRow = 55;
+constexpr float kHeader = 86;
 enum Action { kNone, kMove, kSize, kToday, kAdd, kUnpin, kPrev, kNext, kRows };
 struct Item {
   std::string id;
@@ -63,7 +63,9 @@ std::wstring dateName(const std::wstring& iso) {
 }
 
 struct Model {
-  bool dark, week;
+  bool dark, week, locked;
+  float fontSize;
+  DWORD textColor;
   DWORD accent;
   int opacity;
   std::wstring today;
@@ -71,10 +73,15 @@ struct Model {
   explicit Model(const EncodableMap& data) {
     const auto* mode = std::get_if<bool>(&value(data, "dark"));
     dark = mode && *mode;
+    const auto* lock = std::get_if<bool>(&value(data, "locked"));
+    locked = lock && *lock;
+    fontSize = static_cast<float>(std::clamp<int64_t>(
+        value(data, "fontSize").TryGetLongValue().value_or(15), 12, 22));
+    textColor = static_cast<DWORD>(value(data, "textColor").TryGetLongValue().value_or(0));
     week = value(data, "days").TryGetLongValue() == 7;
     accent = rgb(data, "accent");
     opacity = static_cast<int>(std::clamp<int64_t>(
-        value(data, "opacity").TryGetLongValue().value_or(78), 20, 100));
+        value(data, "opacity").TryGetLongValue().value_or(78), 0, 100));
     const auto iso = text(data, "today");
     today = dateName(iso);
     const auto* list = std::get_if<EncodableList>(&value(data, "items"));
@@ -97,27 +104,28 @@ struct Model {
 };
 
 struct Layout {
-  float w, h;
+  float w, h, rowHeight;
+  bool locked;
   int rows, pages, page;
   Layout(const Model& model, float width, float height, int requested)
-      : w(width), h(height) {
-    rows = max(1, static_cast<int>((h - kHeader - 34) / kRow));
+      : w(width), h(height), rowHeight(55 + 3 * (model.fontSize - 15)), locked(model.locked) {
+    rows = max(1, static_cast<int>((h - kHeader - 34) / rowHeight));
     pages = max(1, (static_cast<int>(model.items.size()) + rows - 1) / rows);
     page = std::clamp(requested, 0, pages - 1);
   }
 
   int hit(float x, float y, size_t count) const {
     if (x < 0 || y < 0 || x >= w || y >= h) return kNone;
-    if (x > w - 26 && y > h - 26) return kSize;
+    if (!locked && x > w - 26 && y > h - 26) return kSize;
     if (y < kHeader) {
       if (y > 14 && y < 64) {
         if (x >= w - 48) return kUnpin;
         if (x >= w - 92) return kAdd;
         if (x < 69) return kToday;
       }
-      return kMove;
+      return locked ? kNone : kMove;
     }
-    const int row = static_cast<int>((y - kHeader) / kRow);
+    const int row = static_cast<int>((y - kHeader) / rowHeight);
     const int index = page * rows + row;
     if (row < rows && static_cast<size_t>(index) < count)
       return kRows + index * 2 + (x < 52 ? 0 : 1);
@@ -125,7 +133,7 @@ struct Layout {
       if (page > 0 && x > w / 2 - 67 && x < w / 2 - 25) return kPrev;
       if (page + 1 < pages && x < w / 2 + 67 && x > w / 2 + 25) return kNext;
     }
-    return kMove;
+    return locked ? kNone : kMove;
   }
 };
 
@@ -176,14 +184,30 @@ class Canvas {
   void render(const Model& data, const Layout& l, int hover) {
     const float w = l.w, h = l.h;
     const DWORD base = data.dark ? 0x13221f : 0xf6fbf9;
-    const Color ink(data.dark ? 0xfff2faf7 : 0xff142823);
-    const Color muted(data.dark ? 0xffb7cac4 : 0xff495d58);
+    const Color ink(data.textColor ? data.textColor : (data.dark ? 0xfff2faf7 : 0xff142823));
+    const Color muted(data.textColor ? data.textColor : (data.dark ? 0xffb7cac4 : 0xff495d58));
+    const float size = data.fontSize;
+    const float detail = size * 0.8f;
+    const float heading = min(size + 4, min(23.f, (w - 174) / 4.4f));
     const Color accent = mix(data.accent, data.dark ? 0xffffff : 0x000000, data.dark ? 57 : 12);
     const Color tint = mix(base, accent.GetValue(), data.dark ? 20 : 12);
     const Color contrast(data.dark ? 0xff102720 : 0xffffffff);
     const Color stroke(36, ink.GetR(), ink.GetG(), ink.GetB());
     const Color over(30, accent.GetR(), accent.GetG(), accent.GetB());
-    box(0, 0, w, h, 24, Color((static_cast<DWORD>(data.opacity * 255 / 100) << 24) | base));
+    if (data.opacity) {
+      box(0, 0, w, h, 24, Color((static_cast<DWORD>(data.opacity * 255 / 100) << 24) | base));
+    } else {
+      // A layered window passes fully clear pixels to Explorer. Keep a one-alpha
+      // hit surface only on controls, including the center of each hollow circle.
+      const Color hit(1, 0, 0, 0);
+      if (!data.locked) {
+        box(12, 10, w - 24, 60, 12, hit);
+        box(w - 26, h - 26, 26, 26, 6, hit);
+      } else {
+        box(w - 46, 26, 32, 32, 12, hit);
+      }
+      if (l.pages > 1) box(w / 2 - 68, h - 35, 136, 34, 10, hit);
+    }
 
     box(18, 18, 48, 48, 15, hover == kToday ? accent : tint);
     const Color icon = hover == kToday ? contrast : accent;
@@ -194,15 +218,16 @@ class Canvas {
     for (float x : {37.f, 47.f}) line(x, 30, 0, 6, icon, 2);
     line(38, 46, 3, 3, icon);
     line(41, 49, 6, -6, icon);
-    label(data.today, 13, false, muted, 77, 16, w - 170, 22);
-    label(data.week ? L"七日待办" : L"今日待办", 19, true, ink, 76, 37, 88, 30);
-    if (w >= 295) {
+    label(data.today, min(15.f, detail + 1), false, muted, 77, 12, w - 170, 25);
+    label(data.week ? L"七日待办" : L"今日待办", heading, true, ink, 76, 34, w - 168, 36);
+    const float badgeX = 82 + 4.4f * heading;
+    if (badgeX + 40 < w - 92) {
       const size_t count = data.items.size();
       const float badge = count < 10 ? 22.f : count < 100 ? 30.f : 38.f;
-      box(166, 42, badge, 21, 10, tint);
-      label(count > 99 ? L"99+" : std::to_wstring(count), 12, true, accent, 166, 42, badge, 21, true);
+      box(badgeX, 42, badge, 21, 10, tint);
+      label(count > 99 ? L"99+" : std::to_wstring(count), 12, true, accent, badgeX, 42, badge, 21, true);
     }
-    box(w - 87, 24, 36, 36, 13, hover == kAdd ? ink : accent);
+    box(w - 87, 24, 36, 36, 13, hover == kAdd ? mix(base, accent.GetValue(), 75) : accent);
     line(w - 76, 42, 14, 0, contrast, 2);
     line(w - 69, 35, 0, 14, contrast, 2);
     if (hover == kUnpin) box(w - 46, 26, 32, 32, 12, over);
@@ -215,30 +240,32 @@ class Canvas {
       box(w / 2 - 21, y - 42, 42, 42, 20, tint);
       line(w / 2 - 9, y - 21, 6, 6, accent, 2.6f);
       line(w / 2 - 3, y - 15, 12, -12, accent, 2.6f);
-      label(L"暂无待办", 16, true, ink, 15, y + 6, w - 30, 27, true);
-      label(L"点击右上角的 ＋ 添加日程", 13, false, muted, 15, y + 34, w - 30, 24, true);
+      label(L"暂无待办", size + 1, true, ink, 15, y + 3, w - 30, 35, true);
+      label(L"点击右上角的 ＋ 添加日程", min(16.f, detail + 1), false, muted, 15, y + 38, w - 30, 26, true);
     }
     for (int i = 0; i < l.rows; ++i) {
       const int index = l.page * l.rows + i;
       if (static_cast<size_t>(index) >= data.items.size()) break;
       const auto& item = data.items[index];
-      const float y = kHeader + i * kRow;
+      const float y = kHeader + i * l.rowHeight;
+      const float cy = y + l.rowHeight / 2;
       const int action = kRows + index * 2;
-      if (hover == action || hover == action + 1)
-        box(11, y + 1, w - 22, kRow - 2, 14, over);
+      const bool hot = hover == action || hover == action + 1;
+      if (hot || !data.opacity)
+        box(11, y + 1, w - 22, l.rowHeight - 2, 14, hot ? over : Color(1, 0, 0, 0));
       const Color category = mix(item.color, data.dark ? 0xffffff : 0x000000, data.dark ? 25 : 3);
       Pen pen(category, 2);
-      g.DrawEllipse(&pen, 24.f, y + 18, 18.f, 18.f);
+      g.DrawEllipse(&pen, 24.f, cy - 9, 18.f, 18.f);
       if (hover == action) {
-        line(28, y + 27, 4, 4, category, 2);
-        line(32, y + 31, 7, -8, category, 2);
+        line(28, cy, 4, 4, category, 2);
+        line(32, cy + 4, 7, -8, category, 2);
       }
-      label(item.title, 15, true, ink, 53, y + 5, w - 75, 24);
-      label(item.time, 12, false, muted, 53, y + 28, w - 75, 20);
+      label(item.title, size, true, ink, 53, y + 4, w - 75, size * 1.6f);
+      label(item.time, detail, false, muted, 53, y + 4 + size * 1.6f, w - 75, detail * 1.65f);
     }
     if (l.pages > 1) {
       label(std::to_wstring(l.page + 1) + L" / " + std::to_wstring(l.pages),
-            12, true, muted, w / 2 - 35, h - 34, 70, 26, true);
+            min(detail, 15.f), true, muted, w / 2 - 35, h - 34, 70, 26, true);
       for (int side : {-1, 1}) {
         const bool enabled = side < 0 ? l.page > 0 : l.page + 1 < l.pages;
         const bool hot = hover == (side < 0 ? kPrev : kNext);
@@ -249,6 +276,7 @@ class Canvas {
         line(x + side * 2, h - 21, side * -4.f, -4, color);
       }
     }
+    if (data.locked) return;
     for (float d : {4.f, 9.f}) line(w - 13 - d, h - 13, d, -d, hover == kSize ? accent : muted, 1.35f);
   }
  private:
@@ -305,6 +333,10 @@ class Widget {
     auto next = std::make_unique<Model>(args);
     if (data_ && (next->today != data_->today || next->week != data_->week)) page_ = 0;
     if (pressed_ >= kRows) pressed_ = kNone; // Don't complete a row moved by a sync.
+    if (next->locked && (pressed_ == kMove || pressed_ == kSize)) {
+      pressed_ = kNone;
+      if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
+    }
     data_ = std::move(next);
     if (!hwnd_) {
       if (!gdiplus_) {
@@ -327,14 +359,14 @@ class Widget {
       }
       pin();
       // Show Desktop and Explorer restarts can move a desktop shell host.
-      SetTimer(hwnd_, 1, 1250, nullptr);
+      SetTimer(hwnd_, 1, 250, nullptr);
       return true;
     }
     return paint();
   }
 
   void reset() {
-    if (!hwnd_) return;
+    if (!hwnd_ || data_->locked) return;
     const auto b = placement(true);
     place(b);
     persist();
@@ -560,6 +592,7 @@ class Widget {
         const auto hit = layout().hit(GET_X_LPARAM(lp) / scale(),
                                       GET_Y_LPARAM(lp) / scale(), data_->items.size());
         if (msg == WM_LBUTTONDOWN) {
+          if (hit == kNone) return 0;
           pressed_ = hit;
           original_ = bounds();
           GetCursorPos(&start_);
@@ -579,7 +612,7 @@ class Widget {
             tracking_ = TrackMouseEvent(&track) != FALSE;
           }
           SetCursor(LoadCursorW(nullptr, hit == kSize ? IDC_SIZENWSE :
-              hit == kMove ? IDC_SIZEALL : IDC_HAND));
+              hit == kMove ? IDC_SIZEALL : hit == kNone ? IDC_ARROW : IDC_HAND));
           if (hit != hover_) {
             hover_ = hit;
             paint();

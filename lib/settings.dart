@@ -259,7 +259,21 @@ class Settings extends StatelessWidget {
         ),
         width: compact ? 164 : 218,
       ),
-      setting('卡片不透明度', _BoardOpacity(board), width: compact ? 204 : 284),
+      setting('卡片不透明度', _BoardSlider(board), width: compact ? 204 : 284),
+      if (board.windows) ...[
+        _SettingSwitch(
+          title: '锁定位置和大小',
+          help: '锁定后禁止移动和缩放，仍可勾选、翻页和新建日程。',
+          value: board.locked,
+          onChanged: (v) => board.configure(lock: v),
+        ),
+        setting(
+          '字体大小',
+          _BoardSlider(board, font: true),
+          width: compact ? 204 : 284,
+        ),
+        setting('文字颜色', _BoardColor(board), width: compact ? 164 : 218),
+      ],
       ListenableBuilder(
         listenable: board,
         builder: (c, _) => Wrap(
@@ -282,7 +296,7 @@ class Settings extends StatelessWidget {
                   }
                 },
               ),
-            if (board.windows && board.enabled)
+            if (board.windows && board.enabled && !board.locked)
               TextButton.icon(
                 onPressed: board.resetPosition,
                 icon: const Icon(Icons.center_focus_strong_rounded, size: 18),
@@ -567,37 +581,211 @@ class Settings extends StatelessWidget {
   }
 }
 
-class _BoardOpacity extends StatefulWidget {
-  const _BoardOpacity(this.board);
+class _BoardColor extends StatelessWidget {
+  const _BoardColor(this.board);
   final TodoBoard board;
+
+  static String hex(int color) =>
+      (color & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase();
+
   @override
-  State<_BoardOpacity> createState() => _BoardOpacityState();
+  Widget build(BuildContext context) {
+    final color = board.textColor;
+    return OutlinedButton.icon(
+      icon: color == 0
+          ? const Icon(Icons.brightness_auto_outlined, size: 19)
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(color),
+                border: Border.all(color: context.colors.outline),
+              ),
+              child: const SizedBox.square(dimension: 18),
+            ),
+      label: Text(color == 0 ? '跟随主题' : '#${hex(color)}'),
+      onPressed: () async {
+        final selected = await showDialog<int>(
+          context: context,
+          builder: (ctx) => _BoardColorDialog(color),
+        );
+        if (selected != null && context.mounted) {
+          board.configure(color: selected);
+        }
+      },
+    );
+  }
 }
 
-class _BoardOpacityState extends State<_BoardOpacity> {
+class _BoardColorDialog extends StatefulWidget {
+  const _BoardColorDialog(this.initial);
+  final int initial;
+  @override
+  State<_BoardColorDialog> createState() => _BoardColorDialogState();
+}
+
+class _BoardColorDialogState extends State<_BoardColorDialog> {
+  late final field = TextEditingController(
+    text: widget.initial == 0 ? '' : _BoardColor.hex(widget.initial),
+  );
+  late int? selected = widget.initial;
+
+  @override
+  void dispose() {
+    field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const swatches = {
+      0: '跟随主题',
+      0xffffffff: '白色',
+      0xff000000: '黑色',
+      0xffb7f6d8: '薄荷',
+      0xffffdb96: '暖黄',
+      0xffbadbff: '浅蓝',
+      0xffffbfd1: '粉色',
+      0xff14594d: '墨绿',
+    };
+    return AlertDialog(
+      title: const Text('待办文字颜色'),
+      scrollable: true,
+      content: SizedBox(
+        width: 310,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 8,
+              children: [
+                for (final e in swatches.entries)
+                  Tooltip(
+                    message: e.value,
+                    child: Semantics(
+                      button: true,
+                      label: e.value,
+                      selected: selected == e.key,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () {
+                          field.text = e.key == 0 ? '' : _BoardColor.hex(e.key);
+                          setState(() => selected = e.key);
+                        },
+                        child: Container(
+                          width: 33,
+                          height: 33,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: e.key == 0 ? null : Color(e.key),
+                            border: Border.all(
+                              width: selected == e.key ? 2.5 : 1,
+                              color: selected == e.key
+                                  ? context.green
+                                  : context.colors.outlineVariant,
+                            ),
+                          ),
+                          child: e.key == 0
+                              ? const Icon(
+                                  Icons.brightness_auto_outlined,
+                                  size: 18,
+                                )
+                              : selected == e.key
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  size: 18,
+                                  color: Color(e.key).computeLuminance() > .4
+                                      ? Colors.black
+                                      : Colors.white,
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            gap(18),
+            TextField(
+              controller: field,
+              decoration: InputDecoration(
+                labelText: '自定义颜色',
+                hintText: '跟随主题',
+                prefixText: '#',
+                errorText: selected == null ? '请输入 6 位十六进制颜色' : null,
+                suffixIcon: selected == null || selected == 0
+                    ? null
+                    : Icon(Icons.circle, color: Color(selected!)),
+              ),
+              onChanged: (raw) {
+                final v = raw.trim().replaceFirst(RegExp(r'^#'), '');
+                setState(
+                  () => selected = raw.trim().isEmpty
+                      ? 0
+                      : RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(v)
+                      ? 0xff000000 | int.parse(v, radix: 16)
+                      : null,
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: selected == null
+              ? null
+              : () => Navigator.pop(context, selected),
+          child: const Text('应用'),
+        ),
+      ],
+    );
+  }
+}
+
+class _BoardSlider extends StatefulWidget {
+  const _BoardSlider(this.board, {this.font = false});
+  final bool font;
+  final TodoBoard board;
+  @override
+  State<_BoardSlider> createState() => _BoardSliderState();
+}
+
+class _BoardSliderState extends State<_BoardSlider> {
   int? dragging;
   @override
   Widget build(BuildContext context) {
     final board = widget.board;
-    final percent = dragging ?? board.opacity;
+    final font = widget.font;
+    final current = dragging ?? (font ? board.fontSize : board.opacity);
+    String format(int n) => font ? '$n px' : '$n%';
     return Row(
       children: [
         Expanded(
           child: Slider(
-            min: board.android ? 0 : 20,
-            max: 100,
-            divisions: board.android ? 100 : 80,
-            value: percent.toDouble(),
-            label: '$percent%',
-            semanticFormatterCallback: (v) => '${v.round()}%',
+            min: font ? 12 : 0,
+            max: font ? 22 : 100,
+            divisions: font ? 10 : 100,
+            value: current.toDouble(),
+            label: format(current),
+            semanticFormatterCallback: (v) => format(v.round()),
             onChanged: (v) => setState(() => dragging = v.round()),
             onChangeEnd: (v) {
               setState(() => dragging = null);
-              board.configure(percent: v.round());
+              if (font) {
+                board.configure(size: v.round());
+              } else {
+                board.configure(percent: v.round());
+              }
             },
           ),
         ),
-        Text('$percent%', style: type(14, color: context.green)),
+        Text(format(current), style: type(14, color: context.green)),
       ],
     );
   }

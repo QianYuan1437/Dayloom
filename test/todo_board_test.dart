@@ -90,7 +90,7 @@ void main() {
       );
       b.configure(range: 1, percent: 0);
       await b.pending;
-      expect(getUpdate()['opacity'], 20);
+      expect(getUpdate()['opacity'], 0);
       expect(getUpdate()['items'], hasLength(2));
       now = addDays(base, 1);
       b.update();
@@ -115,7 +115,14 @@ void main() {
       final p = Planner(board: board(), directory: dir);
       await p.load();
       p.board.start(p);
-      p.board.configure(pin: true, range: 1, percent: 47);
+      p.board.configure(
+        pin: true,
+        range: 1,
+        percent: 0,
+        lock: true,
+        size: 21,
+        color: 0xffb7f6d8,
+      );
       await p.board.pending;
       expect(p.pending, isFalse);
       p.put([sample]);
@@ -126,7 +133,14 @@ void main() {
       await q.load();
       q.board.start(q);
       await q.board.pending;
-      expect(q.board.settings, {'enabled': true, 'days': 1, 'opacity': 47});
+      expect(q.board.settings, {
+        'enabled': true,
+        'days': 1,
+        'opacity': 0,
+        'locked': true,
+        'fontSize': 21,
+        'textColor': 0xffb7f6d8,
+      });
       expect(getUpdate()['enabled'], true);
       expect(q.entries.single.toJson(), row);
       expect(row.containsKey('board'), false);
@@ -227,6 +241,78 @@ void main() {
     p.dispose();
   });
 
+  test(
+    'locked Windows layout never resets and changes repaint independently',
+    () async {
+      final b = board();
+      final p = Planner(board: b);
+      b.start(p);
+      b.configure(pin: true);
+      await b.pending;
+      expect(getUpdate()['fontSize'], 15);
+      expect(getUpdate()['textColor'], 0);
+      b.configure(size: 44);
+      await b.pending;
+      expect(getUpdate()['fontSize'], 22);
+      b.configure(color: 0xfffbc678);
+      await b.pending;
+      expect(getUpdate()['textColor'], 0xfffbc678);
+      b.configure(lock: true);
+      await b.pending;
+      expect(getUpdate()['locked'], true);
+      await b.resetPosition();
+      expect(calls.last.method, 'update');
+      b.configure(lock: false, color: 0, size: 4);
+      await b.pending;
+      expect(getUpdate()['fontSize'], 12);
+      expect(getUpdate()['textColor'], 0);
+      await b.resetPosition();
+      expect(calls.last.method, 'resetPosition');
+      p.dispose();
+    },
+  );
+
+  testWidgets('Windows settings validate custom color and lock placement', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1080, 720);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final p = Planner(board: board());
+    p.board.start(p);
+    p.board.configure(pin: true);
+    await t.pumpWidget(Dayloom(p));
+    await t.pumpAndSettle();
+    await t.tap(find.text('设置'));
+    await t.pumpAndSettle();
+    await Scrollable.ensureVisible(
+      t.element(find.text('锁定位置和大小')),
+      alignment: 0.4,
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('锁定位置和大小'));
+    await t.pumpAndSettle();
+    expect(p.board.locked, true);
+    expect(find.text('重置位置和大小'), findsNothing);
+    await t.tap(find.text('跟随主题').last);
+    await t.pumpAndSettle();
+    final input = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await t.enterText(input, 'x55');
+    await t.pumpAndSettle();
+    expect(find.text('请输入 6 位十六进制颜色'), findsOneWidget);
+    await t.enterText(input, '#8476DA');
+    await t.pumpAndSettle();
+    await t.tap(find.text('应用').last);
+    await t.pumpAndSettle();
+    expect(getUpdate()['textColor'], 0xff8476da);
+    await t.pumpWidget(const SizedBox());
+    p.dispose();
+  });
+
   testWidgets('Windows title pin, add, open, unpin and restore on desktop', (
     t,
   ) async {
@@ -279,6 +365,9 @@ void main() {
       await t.pumpWidget(Dayloom(p));
       await t.pumpAndSettle();
       expect(getUpdate()['opacity'], 0);
+      expect(getUpdate().containsKey('locked'), false);
+      expect(getUpdate().containsKey('fontSize'), false);
+      expect(getUpdate().containsKey('textColor'), false);
       await t.tap(find.text('设置'));
       await t.pumpAndSettle();
       final f = find.textContaining('添加').last;

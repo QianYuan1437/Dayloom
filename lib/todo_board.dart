@@ -21,6 +21,9 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
   bool get supported => android || windows;
   bool enabled = false, pinned = false, canRequestPin = true;
   int days = 7, opacity = 78;
+  bool locked = false;
+  // Zero selects theme colors. Custom colors are always opaque ARGB.
+  int fontSize = 15, textColor = 0;
   String? error;
   final action = ValueNotifier<({String method, String? id})?>(null);
   Planner? _planner;
@@ -30,7 +33,12 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
   Object? _last;
 
   Map<String, Object> get settings => {
-    if (windows) 'enabled': enabled,
+    if (windows) ...{
+      'enabled': enabled,
+      'locked': locked,
+      'fontSize': fontSize,
+      'textColor': textColor,
+    },
     'days': days,
     'opacity': opacity,
   };
@@ -38,9 +46,18 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
   void _restore(Object? saved) {
     if (!supported || saved is! Map) return;
     enabled = windows && saved['enabled'] == true;
+    if (windows) {
+      locked = saved['locked'] == true;
+      final size = saved['fontSize'];
+      final color = saved['textColor'];
+      if (size is int) fontSize = size.clamp(12, 22);
+      if (color is int && color >= 0xff000000 && color <= 0xffffffff) {
+        textColor = color;
+      }
+    }
     days = saved['days'] == 1 ? 1 : 7;
     final value = saved['opacity'];
-    if (value is int) opacity = value.clamp(android ? 0 : 20, 100);
+    if (value is int) opacity = value.clamp(0, 100);
   }
 
   void start(Planner planner, {Future<void> Function()? show}) {
@@ -52,11 +69,23 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
     update(force: true);
   }
 
-  void configure({bool? pin, int? range, int? percent}) {
+  void configure({
+    bool? pin,
+    int? range,
+    int? percent,
+    bool? lock,
+    int? size,
+    int? color,
+  }) {
     if (_disposed || _planner == null) return;
     if (windows && pin != null) enabled = pin;
+    if (windows) {
+      if (lock != null) locked = lock;
+      if (size != null) fontSize = size.clamp(12, 22);
+      if (color != null) textColor = color == 0 ? 0 : color | 0xff000000;
+    }
     if (range != null) days = range == 1 ? 1 : 7;
-    if (percent != null) opacity = percent.clamp(android ? 0 : 20, 100);
+    if (percent != null) opacity = percent.clamp(0, 100);
     _planner!._save();
   }
 
@@ -69,7 +98,7 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> resetPosition() async {
-    if (windows && enabled) await _call('resetPosition');
+    if (windows && enabled && !locked) await _call('resetPosition');
   }
 
   Future<Map<String, dynamic>?> _call(String method, [Object? args]) async {
@@ -157,6 +186,9 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
       enabled,
       days,
       opacity,
+      locked,
+      fontSize,
+      textColor,
       dark,
       p.accentIndex,
       today,
@@ -170,9 +202,8 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
     // Keep a month plus a full seven-day view on Android only.
     final end = addDays(today, android ? 37 : days);
     final payload = <String, Object>{
+      ...settings,
       'enabled': android || enabled,
-      'days': days,
-      'opacity': opacity,
       'today': dayKey(today),
       'dark': dark,
       'accent': palettes[p.accentIndex].$2.toARGB32(),

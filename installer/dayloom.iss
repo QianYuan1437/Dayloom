@@ -2,7 +2,7 @@
 [Setup]
 AppId={{3271763F-AC67-4DF2-B2DB-992BF14D2B58}
 AppName=Dayloom
-AppVersion=1.6.0
+AppVersion=1.6.1
 AppPublisher=QianYuan1437
 AppPublisherURL=https://github.com/QianYuan1437/Dayloom
 DefaultDirName={localappdata}\Programs\Dayloom
