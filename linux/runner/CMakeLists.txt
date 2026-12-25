@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME}
   "my_application.cc"
   "desktop_plugins.cc"
   "reminders.cc"
+  "ringtone.cc"
 )
 
 # Apply the standard set of build settings. This can be removed for applications
@@ -23,6 +24,7 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 pkg_check_modules(CANBERRA REQUIRED IMPORTED_TARGET libcanberra)
-target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK PkgConfig::CANBERRA)
+pkg_check_modules(GSTREAMER REQUIRED IMPORTED_TARGET gstreamer-1.0)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK PkgConfig::CANBERRA PkgConfig::GSTREAMER)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

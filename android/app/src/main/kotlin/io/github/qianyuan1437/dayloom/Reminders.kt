@@ -18,6 +18,10 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
+private const val TEST_WAKE = "io.github.qianyuan1437.dayloom.TEST_WAKE"
+private const val TEST_DISMISS = "io.github.qianyuan1437.dayloom.TEST_DISMISS"
+private const val TEST_ID = 1440
+private const val TEST_TAG = "alarm_test"
 private const val WAKE = "io.github.qianyuan1437.dayloom.WAKE"
 private const val SNOOZE = "io.github.qianyuan1437.dayloom.SNOOZE"
 private const val TOKEN = "dayloom.delivery"
@@ -31,12 +35,16 @@ class ReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Reminders.worker.execute {
             try {
-                if (intent.action == STOP || intent.action == SNOOZE) {
-                    Reminders.respond(context, intent, intent.action == SNOOZE)
-                } else {
-                    // Alarm, reboot, upgrade, clock change or restored exact access.
-                    // No Flutter engine or network access needed.
-                    Reminders.reconcile(context)
+                when (intent.action) {
+                    STOP, SNOOZE -> Reminders.respond(context, intent, intent.action == SNOOZE)
+                    TEST_DISMISS -> Reminders.dismissTest(context, intent)
+                    TEST_WAKE -> Reminders.restoreTest(context)
+                    WAKE -> Reminders.reconcile(context)
+                    else -> {
+                        // Reboot, upgrade, clock change or restored exact access.
+                        Reminders.reconcile(context)
+                        Reminders.restoreTest(context)
+                    }
                 }
             } finally {
                 pending.finish()
@@ -53,6 +61,7 @@ internal data class Reminder(
     val ring: Boolean,
     val snooze: Int,
     val until: Long = 0,
+    val test: Boolean = false,
 ) {
     fun json() = JSONObject().put("id", id).put("at", at)
         .put("title", title).put("body", body).put("ring", ring).put("snooze", snooze)
@@ -75,6 +84,7 @@ internal object Reminders {
         Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
 
     fun status(app: Context): Map<String, Any> = mapOf(
+        "testUntil" to testUntil(app),
         "ringtone" to AlarmTone.label(app),
         "customRingtone" to AlarmTone.custom(app),
         "fullScreen" to (Build.VERSION.SDK_INT < 34 ||
@@ -88,18 +98,91 @@ internal object Reminders {
     fun active(app: Context, intent: Intent): Reminder? {
         val token = intent.getStringExtra(TOKEN) ?: return null
         val post = app.getSystemService(NotificationManager::class.java)!!.activeNotifications
-            .firstOrNull { it.id == ALERT_ID && it.notification.extras.getString(TOKEN) == token }
+            .firstOrNull { (it.id == ALERT_ID || it.id == TEST_ID) && it.notification.extras.getString(TOKEN) == token }
             ?: return null
         return Reminder.read(JSONObject(post.notification.extras.getString(ALERT_SPEC) ?: return null))
+            .copy(test = post.id == TEST_ID)
     }
 
     fun respond(app: Context, intent: Intent, snooze: Boolean) {
         val alert = active(app, intent) ?: return
+        if (alert.test) {
+            if (snooze) startTest(app, alert.snooze * MINUTE, alert.snooze)
+            else cancelTest(app)
+            return
+        }
         if (snooze) {
             val delayed = alert.copy(until = System.currentTimeMillis() + alert.snooze * MINUTE)
             reconcile(app, delayed = delayed)
         }
         app.getSystemService(NotificationManager::class.java)!!.cancel(alert.id, ALERT_ID)
+    }
+
+    // Test alarms share rendering and sound only. The schedule, notification
+    // ID, dismissal token and storage never depend on user-controlled entry IDs.
+    private fun testPrefs(app: Context) =
+        app.getSharedPreferences("dayloom_alarm_test", Context.MODE_PRIVATE)
+
+    fun testUntil(app: Context): Long {
+        val prefs = testPrefs(app)
+        val until = prefs.getLong("until", 0)
+        if (until >= 0) return until
+        // Posting is asynchronous. Allow System UI a moment to publish the
+        // notification, then use the OS record to detect dismissal or timeout.
+        if (System.currentTimeMillis() - prefs.getLong("posted", 0) in 0..1500L) return -1
+        val notifications = app.getSystemService(NotificationManager::class.java)!!
+        return if (notifications.activeNotifications.any { it.id == TEST_ID }) -1 else 0
+    }
+
+    fun cancelTest(app: Context) {
+        check(testPrefs(app).edit().clear().commit())
+        schedule(app, Long.MAX_VALUE, true, TEST_WAKE)
+        app.getSystemService(NotificationManager::class.java)!!.cancel(TEST_TAG, TEST_ID)
+        ReminderChannel.testChanged(0)
+    }
+
+    fun dismissTest(app: Context, intent: Intent) {
+        val token = intent.getStringExtra(TOKEN) ?: return
+        if (testPrefs(app).getString(TOKEN, null) == token) cancelTest(app)
+    }
+
+    fun startTest(app: Context, delay: Long, minutes: Int) {
+        check(app.getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled())
+        val until = System.currentTimeMillis() + delay
+        check(testPrefs(app).edit().clear().putLong("until", until).putInt("snooze", minutes).commit())
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        if (delay > 0) manager.cancel(TEST_TAG, TEST_ID)
+        restoreTest(app)
+    }
+
+    fun restoreTest(app: Context) {
+        val prefs = testPrefs(app)
+        val until = prefs.getLong("until", 0)
+        if (until <= 0) return
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        val now = System.currentTimeMillis()
+        if (!manager.areNotificationsEnabled() || now - until > 5 * MINUTE) {
+            cancelTest(app)
+        } else if (until > now) {
+            schedule(app, until, true, TEST_WAKE)
+            ReminderChannel.testChanged(until)
+        } else {
+            // Keep a real alarm audible if the two happen to coincide.
+            if (manager.activeNotifications.any {
+                    it.id == ALERT_ID && it.notification.category == Notification.CATEGORY_ALARM
+                }) {
+                cancelTest(app)
+                return
+            }
+            val test = Reminder(TEST_TAG, "", "测试闹钟", "仅在本机测试，不会创建日程",
+                true, prefs.getInt("snooze", 10), test = true)
+            val token = UUID.randomUUID().toString()
+            check(prefs.edit().putLong("until", -1).putString(TOKEN, token).putLong("posted", now).commit())
+            schedule(app, Long.MAX_VALUE, true, TEST_WAKE)
+            notify(app, manager, test, until, true, token)
+            ReminderChannel.testChanged(-1)
+            ReminderChannel.checkExpiry(app.applicationContext, MINUTE + 1000)
+        }
     }
 
     // One queue, not one alarm per event. Store local clock strings and reparse
@@ -180,6 +263,7 @@ internal object Reminders {
                     NOTICE, "日程通知", NotificationManager.IMPORTANCE_HIGH
                 ))
             }
+            if (due.any { it.first.ring } && testUntil(app) == -1L) cancelTest(app)
             // Put ringing notifications last so a simultaneous normal message
             // doesn't cut off the alarm sound.
             for ((item, time) in due.sortedBy { it.first.ring }) {
@@ -188,9 +272,9 @@ internal object Reminders {
         }
     }
 
-    private fun schedule(app: Context, wakeAt: Long, ring: Boolean) {
+    private fun schedule(app: Context, wakeAt: Long, ring: Boolean, action: String = WAKE) {
         val alarms = app.getSystemService(AlarmManager::class.java)!!
-        val intent = Intent(app, ReminderReceiver::class.java).setAction(WAKE)
+        val intent = Intent(app, ReminderReceiver::class.java).setAction(action)
         val precise = PendingIntent.getBroadcast(app, 0, intent, FLAGS)
         val fallback = PendingIntent.getBroadcast(app, 1, intent, FLAGS)
         if (wakeAt == Long.MAX_VALUE) {
@@ -218,11 +302,9 @@ internal object Reminders {
 
     @Suppress("DEPRECATION")
     private fun notify(
-        app: Context, manager: NotificationManager, item: Reminder, time: Long, ring: Boolean
+        app: Context, manager: NotificationManager, item: Reminder, time: Long, ring: Boolean,
+        token: String = UUID.randomUUID().toString(),
     ) {
-        val launch = Intent(app, MainActivity::class.java).setAction(OPEN)
-            .addCategory("entry.${item.id}").putExtra("entry", item.id)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(app, if (ring) AlarmTone.channel(app, manager) else NOTICE)
         } else {
@@ -232,16 +314,19 @@ internal object Reminders {
             }
         }
         val guard = app.getSystemService(KeyguardManager::class.java)!!
-        val hide = ring && guard.isDeviceSecure && guard.isKeyguardLocked
+        val hide = ring && !item.test && guard.isDeviceSecure && guard.isKeyguardLocked
         builder.setSmallIcon(R.drawable.ic_reminder)
             .setCategory(if (ring) Notification.CATEGORY_ALARM else Notification.CATEGORY_REMINDER)
             .setContentTitle(if (hide) "日程闹钟" else item.title)
             .setContentText(if (hide) "解锁后查看日程详情" else item.body)
             .setWhen(time)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(app, 0, launch, FLAGS))
-        val token = UUID.randomUUID().toString()
+        if (!item.test) {
+            val launch = Intent(app, MainActivity::class.java).setAction(OPEN)
+                .addCategory("entry.${item.id}").putExtra("entry", item.id)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            builder.setAutoCancel(true).setContentIntent(PendingIntent.getActivity(app, 0, launch, FLAGS))
+        }
         if (ring) {
             fun action(name: String, label: String, icon: Int) {
                 val target = Intent(app, ReminderReceiver::class.java).setAction(name)
@@ -256,7 +341,14 @@ internal object Reminders {
             val screen = Intent(app, AlarmActivity::class.java).addCategory(token).putExtra(TOKEN, token)
             // Android 14+ suppresses the launch without full-screen access but
             // still presents the high-priority notification with both actions.
-            builder.setFullScreenIntent(PendingIntent.getActivity(app, 0, screen, FLAGS), true)
+            val openAlarm = PendingIntent.getActivity(app, 0, screen, FLAGS)
+            builder.setFullScreenIntent(openAlarm, true)
+            if (item.test) {
+                val dismiss = Intent(app, ReminderReceiver::class.java).setAction(TEST_DISMISS)
+                    .addCategory(token).putExtra(TOKEN, token)
+                builder.setContentIntent(openAlarm)
+                    .setDeleteIntent(PendingIntent.getBroadcast(app, 0, dismiss, FLAGS))
+            }
             if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(MINUTE)
         }
         val notification = builder.build()
@@ -265,6 +357,6 @@ internal object Reminders {
         if (ring && Build.VERSION.SDK_INT >= 26) {
             notification.flags = notification.flags or Notification.FLAG_INSISTENT
         }
-        manager.notify(item.id, ALERT_ID, notification)
+        manager.notify(item.id, if (item.test) TEST_ID else ALERT_ID, notification)
     }
 }

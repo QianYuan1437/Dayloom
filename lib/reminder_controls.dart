@@ -63,6 +63,11 @@ class ReminderAccess extends StatelessWidget {
                       : c.muted,
                 ),
               ),
+              if (!compact && service.soundFallback)
+                Text(
+                  '自选音频无法播放，已改用系统铃声。',
+                  style: type(13, color: c.colors.error),
+                ),
               if (service.error != null)
                 TextButton(
                   onPressed: () => service.refresh(planner.reminderEntries),
@@ -88,6 +93,81 @@ class ReminderAccess extends StatelessWidget {
                 ),
             ],
           ),
+        );
+      },
+    );
+  }
+}
+
+class AlarmTestButtons extends StatelessWidget {
+  const AlarmTestButtons(this.planner, {super.key});
+  final Planner planner;
+
+  @override
+  Widget build(BuildContext context) {
+    final service = planner.reminders;
+    final test = service.preview;
+    return ListenableBuilder(
+      listenable: test,
+      builder: (c, _) {
+        if (test.active) {
+          final seconds = test.remaining;
+          final label = test.ringing
+              ? '测试闹钟已触发'
+              : seconds == 0
+              ? '等待系统提醒'
+              : seconds <= 10 && service.android
+              ? '请锁屏 · $seconds 秒'
+              : seconds < 60
+              ? '$seconds 秒后提醒'
+              : '${seconds ~/ 60} 分 ${two(seconds % 60)} 秒';
+          return Row(
+            children: [
+              Expanded(
+                child: Text(label, style: type(14, color: c.green)),
+              ),
+              gap(6),
+              TextButton(
+                onPressed: test.cancel,
+                child: Text(test.ringing ? '停止测试' : '取消测试'),
+              ),
+            ],
+          );
+        }
+        final delayTip = service.android
+            ? '10 秒后响铃，点按后可锁屏测试全屏闹钟'
+            : '10 秒后响铃，点按后可收起到托盘';
+        final buttons = [
+          FilledButton.tonal(
+            onPressed: test.busy ? null : () => test.start(),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            child: const Text('立即测试'),
+          ),
+          Tooltip(
+            message: delayTip,
+            child: OutlinedButton(
+              onPressed: test.busy ? null : () => test.start(delayed: true),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('10 秒后'),
+            ),
+          ),
+        ];
+        if (MediaQuery.textScalerOf(c).scale(14) > 18) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: buttons,
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: buttons.first),
+            gap(8),
+            Expanded(child: buttons.last),
+          ],
         );
       },
     );

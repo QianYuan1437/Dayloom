@@ -263,54 +263,54 @@ class Settings extends StatelessWidget {
           ),
           width: compact ? 150 : 218,
         ),
-        if (p.reminders.android)
-          setting(
-            '闹钟铃声',
-            ListenableBuilder(
-              listenable: p.reminders,
-              builder: (context, _) => Row(
-                children: [
-                  Expanded(
-                    child: Tooltip(
-                      message: p.reminders.ringtone,
-                      child: OutlinedButton(
-                        onPressed: p.reminders.pickRingtone,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.music_note_rounded,
-                              size: 17,
-                              color: c.green,
+        setting(
+          '闹钟铃声',
+          ListenableBuilder(
+            listenable: p.reminders,
+            builder: (context, _) => Row(
+              children: [
+                Expanded(
+                  child: Tooltip(
+                    message: p.reminders.ringtone,
+                    child: OutlinedButton(
+                      onPressed: p.reminders.pickRingtone,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.music_note_rounded,
+                            size: 17,
+                            color: c.green,
+                          ),
+                          gap(6),
+                          Expanded(
+                            child: Text(
+                              p.reminders.ringtone,
+                              style: type(14),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
                             ),
-                            gap(6),
-                            Expanded(
-                              child: Text(
-                                p.reminders.ringtone,
-                                style: type(14),
-                                overflow: TextOverflow.ellipsis,
-                                maxLines: 1,
-                              ),
-                            ),
-                            const Icon(Icons.chevron_right_rounded, size: 18),
-                          ],
-                        ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded, size: 18),
+                        ],
                       ),
                     ),
                   ),
-                  if (p.reminders.customRingtone)
-                    IconButton(
-                      onPressed: p.reminders.resetRingtone,
-                      tooltip: '恢复系统默认铃声',
-                      icon: const Icon(Icons.restore_rounded),
-                    ),
-                ],
-              ),
+                ),
+                if (p.reminders.customRingtone)
+                  IconButton(
+                    onPressed: p.reminders.resetRingtone,
+                    tooltip: '恢复系统默认铃声',
+                    icon: const Icon(Icons.restore_rounded),
+                  ),
+              ],
             ),
-            width: compact ? 188 : 240,
           ),
+          width: compact ? 194 : 246,
+        ),
+        setting('测试闹钟', AlarmTestButtons(p), width: compact ? 212 : 246),
         ReminderAccess(p),
       ],
     ]);

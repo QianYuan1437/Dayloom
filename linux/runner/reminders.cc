@@ -1,6 +1,7 @@
 #include "reminders.h"
 
 #include <utility>
+#include <vector>
 
 namespace {
 constexpr char kService[] = "org.freedesktop.Notifications";
@@ -8,8 +9,8 @@ constexpr char kPath[] = "/org/freedesktop/Notifications";
 constexpr guint kPlayback = 1;
 }  // namespace
 
-Reminders::Reminders(GDBusConnection* bus, SnoozeHandler snooze, guint ring_seconds)
-    : snooze_(std::move(snooze)), ring_seconds_(ring_seconds) {
+Reminders::Reminders(GDBusConnection* bus, EventHandler event, guint ring_seconds)
+    : event_(std::move(event)), ring_seconds_(ring_seconds) {
   if (!bus) return;
   proxy_ = g_dbus_proxy_new_sync(bus, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
                                  nullptr, kService, kPath, kService,
@@ -28,7 +29,7 @@ Reminders::Reminders(GDBusConnection* bus, SnoozeHandler snooze, guint ring_seco
 }
 
 Reminders::~Reminders() {
-  clear();
+  clear(false);
   if (sound_) ca_context_destroy(sound_);
   if (proxy_) {
     g_signal_handlers_disconnect_by_data(proxy_, this);
@@ -58,9 +59,9 @@ bool Reminders::available() const {
 }
 
 void Reminders::show(const std::string& key, const char* title, const char* body,
-                     bool ring, std::function<void(bool)> done,
-                     const std::string& at, gint64 minutes) {
-  if (!available()) return done(false);
+                     bool ring, Completion done, const std::string& at,
+                     gint64 minutes, const std::string& sound_path, bool test) {
+  if (!available()) return done(false, false);
   cancel(key);
   auto item = std::make_shared<Item>();
   items_[key] = item;
@@ -72,8 +73,10 @@ void Reminders::show(const std::string& key, const char* title, const char* body
   g_variant_builder_add(&hints, "{sv}", "urgency",
                         g_variant_new_byte(ring ? 2 : 1));
   if (ring) {
-    if (snooze_ && !at.empty()) {
-      item->at = at;
+    item->sound_path = sound_path;
+    item->at = at;
+    item->test = test;
+    if (event_ && !at.empty()) {
       if (minutes != 5 && minutes != 10 && minutes != 15 && minutes != 30) {
         minutes = 10;
       }
@@ -103,12 +106,12 @@ void Reminders::sent(GObject* source, GAsyncResult* result, gpointer data) {
   auto self = pending->receiver.lock();
   if (!self) return;
   // Never close a reused ID on a new server on behalf of an older request.
-  if (self->generation_ != pending->generation) return pending->done(false);
+  if (self->generation_ != pending->generation) return pending->done(false, false);
   auto it = self->items_.find(pending->key);
   const bool current = it != self->items_.end() && it->second == pending->item;
   if (!reply || !g_variant_is_of_type(reply, G_VARIANT_TYPE("(u)"))) {
     if (current) self->items_.erase(it);
-    return pending->done(false);
+    return pending->done(false, false);
   }
   g_variant_get(reply, "(u)", &pending->item->id);
   if (!current) {
@@ -119,14 +122,10 @@ void Reminders::sent(GObject* source, GAsyncResult* result, gpointer data) {
   } else if (pending->ring) {
     pending->item->until = g_get_monotonic_time() +
                            self->ring_seconds_ * G_TIME_SPAN_SECOND;
-    if (!self->timer_) {
-      self->play();
-      self->timer_ = g_timeout_add(1000, [](gpointer data) -> gboolean {
-        return static_cast<Reminders*>(data)->tick();
-      }, self.get());
-    }
+    self->update_audio();
   }
-  pending->done(true);
+  pending->done(true, current && !pending->item->sound_path.empty() &&
+                      !self->ringtone_.playing());
 }
 
 void Reminders::signal(const gchar* name, GVariant* params) {
@@ -146,65 +145,98 @@ void Reminders::signal(const gchar* name, GVariant* params) {
   if (!id) return;  // No action can refer to a pending Notify request.
   for (auto it = items_.begin(); it != items_.end(); ++it) {
     if (it->second->id != id) continue;
-    if (action && g_str_equal(action, "snooze")) {
-      if (it->second->at.empty()) return;
-      const auto key = it->first;
-      const auto at = std::move(it->second->at);
-      // Consume the action before calling Dart, even if Dart reschedules now.
-      cancel(key);
-      snooze_(key, at);
-    } else if (action) {
-      cancel(it->first);
-    } else {
-      items_.erase(it);
-      stop_if_idle();
-    }
+    bool snooze = action && g_str_equal(action, "snooze");
+    if (snooze && it->second->at.empty()) return;
+    remove(it->first, action != nullptr, snooze);
     return;
   }
 }
 
 void Reminders::cancel(const std::string& key) {
+  remove(key, true, false);
+}
+
+void Reminders::remove(std::string key, bool close, bool snooze) {
   auto it = items_.find(key);
   if (it == items_.end()) return;
-  const guint id = it->second->id;
+  auto item = it->second;
   items_.erase(it);
-  if (id) {
-    g_dbus_proxy_call(proxy_, "CloseNotification", g_variant_new("(u)", id),
+  if (close && item->id) {
+    g_dbus_proxy_call(proxy_, "CloseNotification", g_variant_new("(u)", item->id),
                       G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr, nullptr);
   }
-  stop_if_idle();
-}
-
-void Reminders::clear() {
-  ++generation_;
-  items_.clear();
-  stop_if_idle();
-}
-
-void Reminders::stop_if_idle() {
-  if (!timer_) return;
-  for (auto& pair : items_) {
-    if (pair.second->until != 0) return;
+  update_audio();
+  // Consume the action before calling Dart, even if Dart reschedules now.
+  if (event_ && item->id && !item->at.empty()) {
+    event_(snooze ? "snooze" : "stopped", key, item->at);
   }
-  g_source_remove(timer_);
-  timer_ = 0;
-  if (sound_) ca_context_cancel(sound_, kPlayback);
+}
+
+void Reminders::clear(bool notify) {
+  ++generation_;
+  decltype(items_) cleared;
+  items_.swap(cleared);
+  update_audio();
+  if (notify && event_) {
+    for (const auto& pair : cleared) {
+      if (pair.second->id && !pair.second->at.empty()) {
+        event_("stopped", pair.first, pair.second->at);
+      }
+    }
+  }
+}
+
+void Reminders::update_audio() {
+  // Share a single stream. The newest ringing alarm picks the sound; stopping
+  // it resumes an older alarm if the two had different choices.
+  const Item* latest = nullptr;
+  for (const auto& pair : items_) {
+    const auto* item = pair.second.get();
+    if (item->until && (!latest || latest->until < item->until)) latest = item;
+  }
+  if (timer_ && latest && playing_path_ == latest->sound_path) return;
+  if (timer_) {
+    if (ringtone_.playing()) ringtone_.stop();
+    else if (sound_) ca_context_cancel(sound_, kPlayback);
+    playing_path_.clear();
+    if (!latest) {
+      g_source_remove(timer_);
+      timer_ = 0;
+    }
+  }
+  if (!latest) return;
+  if (!timer_) {
+    timer_ = g_timeout_add(1000, [](gpointer data) -> gboolean {
+      return static_cast<Reminders*>(data)->tick();
+    }, this);
+  }
+  playing_path_ = latest->sound_path;
+  if (!playing_path_.empty() && ringtone_.start(playing_path_, [this] {
+    play();
+    if (!event_) return;
+    for (const auto& pair : items_) {
+      if (pair.second->until && pair.second->sound_path == playing_path_) {
+        event_("soundFallback", pair.first, pair.second->at);
+      }
+    }
+  })) return;
+  play();
 }
 
 bool Reminders::tick() {
   const auto now = g_get_monotonic_time();
-  bool active = false;
+  std::vector<std::string> expired_tests;
   for (auto& pair : items_) {
-    if (pair.second->until <= now) pair.second->until = 0;
-    if (pair.second->until) active = true;
+    if (pair.second->until && pair.second->until <= now) {
+      pair.second->until = 0;
+      if (pair.second->test) expired_tests.push_back(pair.first);
+    }
   }
-  if (!active) {
-    timer_ = 0;
-    if (sound_) ca_context_cancel(sound_, kPlayback);
-    return false;
-  }
-  if (now >= next_play_) play();
-  return true;
+  update_audio();
+  if (timer_ && !ringtone_.playing() && now >= next_play_) play();
+  // Real reminders stay actionable in the notification centre after silence.
+  for (const auto& key : expired_tests) cancel(key);
+  return timer_ != 0;
 }
 
 void Reminders::play() {

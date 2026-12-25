@@ -36,7 +36,7 @@ class AlarmActivity : Activity() {
                 finishAndRemoveTask()
                 return
             }
-            val hide = guard.isDeviceSecure && guard.isKeyguardLocked
+            val hide = !alarm.test && guard.isDeviceSecure && guard.isKeyguardLocked
             if (rendered != alarm || hide != privateMode) {
                 rendered = alarm
                 privateMode = hide
@@ -128,7 +128,7 @@ class AlarmActivity : Activity() {
             }, 14)
         }
 
-        label("Dayloom   ·   日程闹钟", 15f, muted, 12)
+        label(if (item.test) "Dayloom   ·   铃声测试" else "Dayloom   ·   日程闹钟", 15f, muted, 12)
         place(View(this), 24, height = 0, weight = 1f)
         place(ImageView(this).apply {
             setImageResource(R.drawable.ic_reminder)

@@ -1,6 +1,9 @@
 """Isolated freedesktop notification server for the Linux runner tests."""
 import subprocess
 import sys
+import tempfile
+import wave
+from pathlib import Path
 
 import dbus
 import dbus.service
@@ -44,7 +47,7 @@ class Host(dbus.service.Object):
             GLib.timeout_add(80, self.ActionInvoked, number, "stop")
         if title == "dismiss":
             GLib.timeout_add(80, self.NotificationClosed, number, 2)
-        if title != "timeout":
+        if title in {"notice", "early", "action", "dismiss", "replace", "snooze"}:
             # Stale and duplicate actions should be harmless. Only "snooze"
             # has a current, actionable alarm at this point.
             GLib.timeout_add(140, self.ActionInvoked, number, "snooze")
@@ -63,10 +66,22 @@ bus = dbus.SessionBus()
 name = dbus.service.BusName(SERVICE, bus)
 host = Host(bus)
 loop = GLib.MainLoop()
-child = subprocess.Popen([sys.argv[1]])
-GLib.timeout_add(50, lambda: True if child.poll() is None else loop.quit())
-loop.run()
+with tempfile.TemporaryDirectory() as tmp:
+    wav = Path(tmp, "日程 ! 'sound'.WAV")
+    mp3 = Path(tmp, "闹钟.mp3")
+    bad = Path(tmp, "invalid.wav")
+    with wave.open(str(wav), "wb") as output:
+        output.setparams((1, 2, 44100, 0, "NONE", ""))
+        output.writeframes(bytes(8820))
+    subprocess.run(["lame", "--silent", wav, mp3], check=True)
+    bad.write_bytes(b"invalid audio")
+    child = subprocess.Popen([sys.argv[1], wav, mp3, bad])
+    GLib.timeout_add(50, lambda: True if child.poll() is None else loop.quit())
+    loop.run()
 assert child.returncode == 0
-assert host.closed == {"notice", "action", "early", "timeout", "replace", "snooze"}, host.closed
-assert host.received == ["notice", "early", "action", "dismiss", "timeout", "replace", "snooze"]
-print("Notification delivery, cancellation, stop, dismissal, timeout and snooze passed.")
+assert host.received == [
+    "notice", "early", "action", "dismiss", "timeout", "replace", "snooze",
+    "wav", "mp3", "missing", "bad",
+]
+assert host.closed == set(host.received) - {"dismiss"}, host.closed
+print("Notifications, alarm controls, WAV/MP3 playback and sound fallback passed.")

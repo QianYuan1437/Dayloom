@@ -19,7 +19,7 @@ typedef Exchange =
 class Planner extends ChangeNotifier {
   Planner({this.directory, this.exchange, Reminders? reminders})
     : reminders = reminders ?? Reminders() {
-    this.reminders.saveSnooze = _save;
+    this.reminders.savePreferences = _save;
   }
   final Reminders reminders;
   bool remindersOn = true;
@@ -109,6 +109,9 @@ class Planner extends ChangeNotifier {
       iconIndex = (json['icon'] as int? ?? -1).clamp(-1, 7);
       if (snoozeOptions.containsKey(json['snoozeMinutes'])) {
         reminders.snoozeMinutes = json['snoozeMinutes'] as int;
+      }
+      if (json['alarmSound'] is String) {
+        reminders.restoreSound(json['alarmSound'] as String);
       }
       reminders.restoreSnoozes(json['snoozes']);
       remindersOn = json['remindersOn'] as bool? ?? true;
@@ -253,6 +256,9 @@ class Planner extends ChangeNotifier {
       reminders.snoozeMinutes = snoozeMinutes;
     }
     this.remindersOn = remindersOn ?? this.remindersOn;
+    if (remindersOn == false) {
+      unawaited(reminders.preview.cancel());
+    }
     this.background = background ?? this.background;
     closeToTray = tray ?? closeToTray;
     if (updates != null && updates != autoUpdate) {
@@ -288,6 +294,8 @@ class Planner extends ChangeNotifier {
           'background': background,
           'remindersOn': remindersOn,
           'snoozeMinutes': reminders.snoozeMinutes,
+          if (!reminders.android && reminders.customRingtone)
+            'alarmSound': reminders.soundPath,
           if (!reminders.android)
             'snoozes': reminders.localSnoozes(reminderEntries),
           'tray': closeToTray,

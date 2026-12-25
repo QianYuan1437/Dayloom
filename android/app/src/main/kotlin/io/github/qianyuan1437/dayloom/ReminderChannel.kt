@@ -32,10 +32,21 @@ internal object ReminderChannel {
             try {
                 when (call.method) {
                     "status" -> reply.success(Reminders.status(app))
-                    "replace" -> {
-                        val items = call.arguments as List<*>
+                    "replace", "testAlarm", "cancelTest" -> {
                         Reminders.worker.execute {
-                            val ok = runCatching { Reminders.reconcile(app, items) }.isSuccess
+                            val ok = runCatching {
+                                when (call.method) {
+                                    "replace" -> Reminders.reconcile(app, call.arguments as List<*>)
+                                    "testAlarm" -> {
+                                        val seconds = call.argument<Int>("seconds") ?: 10
+                                        require(seconds == 10 || seconds == 0)
+                                        val snooze = call.argument<Int>("snooze")
+                                            ?.takeIf { it in listOf(5, 10, 15, 30) } ?: 10
+                                        Reminders.startTest(app, seconds * 1000L, snooze)
+                                    }
+                                    else -> Reminders.cancelTest(app)
+                                }
+                            }.isSuccess
                             main.post {
                                 if (channel === bridge) {
                                     if (ok) reply.success(Reminders.status(app))
@@ -72,6 +83,14 @@ internal object ReminderChannel {
                 reply.error("permission", "无法打开系统提醒设置", null)
             }
         }
+    }
+
+    fun testChanged(until: Long) {
+        main.post { if (ready) channel?.invokeMethod("testState", until) }
+    }
+
+    fun checkExpiry(app: Context, delay: Long) {
+        main.postDelayed({ if (ready) testChanged(Reminders.testUntil(app)) }, delay)
     }
 
     private fun request(app: Context, reply: MethodChannel.Result) {

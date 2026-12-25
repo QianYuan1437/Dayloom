@@ -18,29 +18,63 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 namespace {
 using ReminderHandle = std::shared_ptr<Reminders>;
 
-Reminders::SnoozeHandler snooze_handler(FlMethodChannel* channel) {
+Reminders::EventHandler reminder_events(FlMethodChannel* channel) {
   // The channel owns the service. Avoid retaining it through the callback.
   auto weak = std::shared_ptr<GWeakRef>(new GWeakRef, [](GWeakRef* ref) {
     g_weak_ref_clear(ref);
     delete ref;
   });
   g_weak_ref_init(weak.get(), channel);
-  return [weak](const std::string& id, const std::string& at) {
+  return [weak](const char* method, const std::string& id, const std::string& at) {
     g_autoptr(FlMethodChannel) channel =
         static_cast<FlMethodChannel*>(g_weak_ref_get(weak.get()));
     if (!channel) return;
     g_autoptr(FlValue) args = fl_value_new_map();
     fl_value_set_string_take(args, "id", fl_value_new_string(id.c_str()));
     fl_value_set_string_take(args, "at", fl_value_new_string(at.c_str()));
-    fl_method_channel_invoke_method(channel, "snooze", args, nullptr, nullptr, nullptr);
+    fl_method_channel_invoke_method(channel, method, args, nullptr, nullptr, nullptr);
   };
 }
 
-void reminder_status(FlMethodCall* call, const ReminderHandle& service) {
+void pick_ringtone(FlMethodCall* call) {
+  auto app = GTK_APPLICATION(g_application_get_default());
+  auto dialog = gtk_file_chooser_native_new(
+      "选择闹钟铃声", gtk_application_get_active_window(app),
+      GTK_FILE_CHOOSER_ACTION_OPEN, "选择", "取消");
+  auto chooser = GTK_FILE_CHOOSER(dialog);
+  gtk_file_chooser_set_local_only(chooser, TRUE);
+  auto filter = gtk_file_filter_new();
+  gtk_file_filter_set_name(filter, "音频文件（MP3、WAV、FLAC、OGG）");
+  for (const auto* pattern : {"*.[mM][pP]3", "*.[wW][aA][vV]",
+                               "*.[fF][lL][aA][cC]", "*.[oO][gG][gG]"}) {
+    gtk_file_filter_add_pattern(filter, pattern);
+  }
+  gtk_file_chooser_add_filter(chooser, filter);
+  gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog), TRUE);
+  g_signal_connect(dialog, "response", G_CALLBACK(+[](
+      GtkNativeDialog* dialog, gint response, gpointer data) {
+    g_autoptr(FlMethodCall) reply = FL_METHOD_CALL(data);
+    g_autoptr(FlValue) result = fl_value_new_map();
+    if (response == GTK_RESPONSE_ACCEPT) {
+      g_autofree gchar* path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+      if (path && g_path_is_absolute(path) && g_utf8_validate(path, -1, nullptr)) {
+        fl_value_set_string_take(result, "path", fl_value_new_string(path));
+      }
+    }
+    fl_method_call_respond_success(reply, result, nullptr);
+    gtk_native_dialog_destroy(dialog);
+    g_object_unref(dialog);
+  }), g_object_ref(call));
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+void reminder_status(FlMethodCall* call, const ReminderHandle& service,
+                     bool fallback = false) {
   g_autoptr(FlValue) status = fl_value_new_map();
   fl_value_set_string_take(status, "notifications",
                            fl_value_new_bool(service->available()));
   fl_value_set_string_take(status, "exact", fl_value_new_bool(true));
+  if (fallback) fl_value_set_string_take(status, "soundFallback", fl_value_new_bool(true));
   fl_method_call_respond_success(call, status, nullptr);
 }
 
@@ -48,6 +82,10 @@ void reminder_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto service = *static_cast<ReminderHandle*>(data);
   const gchar* method = fl_method_call_get_name(call);
   FlValue* args = fl_method_call_get_args(call);
+  if (g_str_equal(method, "pickRingtone")) {
+    pick_ringtone(call);
+    return;
+  }
   if (g_str_equal(method, "show")) {
     auto field = [args](const gchar* key, FlValueType type) -> FlValue* {
       if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) return nullptr;
@@ -60,6 +98,8 @@ void reminder_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     FlValue* ring = field("ring", FL_VALUE_TYPE_BOOL);
     FlValue* at = field("at", FL_VALUE_TYPE_STRING);
     FlValue* snooze = field("snooze", FL_VALUE_TYPE_INT);
+    FlValue* path = field("soundPath", FL_VALUE_TYPE_STRING);
+    FlValue* test = field("test", FL_VALUE_TYPE_BOOL);
     if (!key || !title || !body || !ring) {
       fl_method_call_respond_error(call, "invalid", "Invalid reminder",
                                    nullptr, nullptr);
@@ -69,15 +109,16 @@ void reminder_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
         FL_METHOD_CALL(g_object_ref(call)), g_object_unref);
     service->show(fl_value_get_string(key), fl_value_get_string(title),
                   fl_value_get_string(body), fl_value_get_bool(ring),
-                  [service, reply](bool ok) {
+                  [service, reply](bool ok, bool fallback) {
       if (ok) {
-        reminder_status(reply.get(), service);
+        reminder_status(reply.get(), service, fallback);
       } else {
         fl_method_call_respond_error(reply.get(), "unavailable",
                                      "Notification service unavailable",
                                      nullptr, nullptr);
       }
-    }, at ? fl_value_get_string(at) : "", snooze ? fl_value_get_int(snooze) : 10);
+    }, at ? fl_value_get_string(at) : "", snooze ? fl_value_get_int(snooze) : 10,
+       path ? fl_value_get_string(path) : "", test && fl_value_get_bool(test));
     return;
   }
   if (g_str_equal(method, "cancel")) {
@@ -177,7 +218,7 @@ static void my_application_activate(GApplication* application) {
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "dayloom/reminders", FL_METHOD_CODEC(appearance_codec));
   auto service = new ReminderHandle(std::make_shared<Reminders>(
-      g_application_get_dbus_connection(application), snooze_handler(reminders)));
+      g_application_get_dbus_connection(application), reminder_events(reminders)));
   fl_method_channel_set_method_call_handler(
       reminders, reminder_call, service,
       [](gpointer data) { delete static_cast<ReminderHandle*>(data); });

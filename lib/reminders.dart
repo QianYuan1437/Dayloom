@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'entry.dart';
+
+part 'alarm_preview.dart';
 
 const snoozeOptions = {5: '5 分钟', 10: '10 分钟', 15: '15 分钟', 30: '30 分钟'};
 
@@ -41,11 +44,14 @@ class Reminders extends ChangeNotifier {
   final bool android;
   final openId = ValueNotifier<String?>(null);
   bool notifications = true, exact = true, fullScreen = false;
+  late final preview = AlarmPreview._(this);
+  String soundPath = '';
+  bool soundFallback = false;
   String ringtone = '系统默认铃声';
   bool customRingtone = false;
   int snoozeMinutes = 10;
   int? _lastMinutes;
-  VoidCallback? saveSnooze;
+  VoidCallback? savePreferences;
   final _snoozed = <String, _Snooze>{};
   String? error;
   bool _started = false, _disposed = false;
@@ -63,9 +69,22 @@ class Reminders extends ChangeNotifier {
     channel.setMethodCallHandler((call) async {
       if (android && call.method == 'open') {
         openId.value = call.arguments as String;
-      } else if (!android && call.method == 'snooze') {
+      } else if (android && call.method == 'testState') {
+        preview._set(call.arguments as int);
+      } else if (!android &&
+          const {'snooze', 'stopped', 'soundFallback'}.contains(call.method)) {
         final data = call.arguments as Map;
-        _snooze(data['id'] as String, data['at'] as String);
+        final id = data['id'] as String, at = data['at'] as String;
+        final test = preview._action(call.method, id, at);
+        if (!test && _shown[id]?.at.toIso8601String() != at) return;
+        if (call.method == 'soundFallback') {
+          soundFallback = true;
+          notifyListeners();
+        } else if (!test && call.method == 'snooze') {
+          _snooze(id, at);
+        } else if (!test) {
+          _shown.remove(id);
+        }
       } else {
         throw MissingPluginException();
       }
@@ -128,7 +147,7 @@ class Reminders extends ChangeNotifier {
     );
     _waiting[id] = active.notice;
     _tick();
-    saveSnooze?.call();
+    savePreferences?.call();
   }
 
   Future<void> _call(String method, [Object? argument]) async {
@@ -138,6 +157,19 @@ class Reminders extends ChangeNotifier {
         argument,
       );
       if (_disposed) return;
+      if (android && response?['testUntil'] is int) {
+        preview._set(response!['testUntil'] as int);
+      }
+      if (!android && method == 'pickRingtone' && response?['path'] is String) {
+        final path = response!['path'] as String;
+        if (path.isNotEmpty) {
+          restoreSound(path);
+          savePreferences?.call();
+        }
+      }
+      if (method == 'show' && response?['soundFallback'] == true) {
+        soundFallback = true;
+      }
       notifications = response?['notifications'] as bool? ?? notifications;
       exact = response?['exact'] as bool? ?? exact;
       fullScreen = response?['fullScreen'] as bool? ?? fullScreen;
@@ -160,7 +192,31 @@ class Reminders extends ChangeNotifier {
   }
 
   Future<void> pickRingtone() => _call('pickRingtone');
-  Future<void> resetRingtone() => _call('resetRingtone');
+  Future<void> resetRingtone() async {
+    if (android) return _call('resetRingtone');
+    restoreSound('');
+    savePreferences?.call();
+    error = null;
+    notifyListeners();
+  }
+
+  void restoreSound(String path) {
+    if (android) return;
+    soundPath = path;
+    customRingtone = path.isNotEmpty;
+    soundFallback = false;
+    ringtone = customRingtone
+        ? path.split(Platform.pathSeparator).last
+        : '系统默认铃声';
+  }
+
+  Future<void> _show(Map<String, Object> payload) {
+    if (payload['ring'] == true) {
+      payload['soundPath'] = soundPath;
+      soundFallback = false;
+    }
+    return _call('show', payload);
+  }
 
   Future<void> settings([String target = 'notifications']) =>
       _call('settings', android ? target : null);
@@ -258,7 +314,7 @@ class Reminders extends ChangeNotifier {
       _shown[id] = (notice: notice, at: delivery, minutes: snoozeMinutes);
       final payload = notice.payload(id, snoozeMinutes, delivery);
       if (remaining < const Duration(minutes: -5)) payload['ring'] = false;
-      unawaited(_call('show', payload));
+      unawaited(_show(payload));
     }
     if (_waiting.isNotEmpty) _timer = Timer(delay, _tick);
   }
@@ -268,6 +324,7 @@ class Reminders extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     if (_started) channel.setMethodCallHandler(null);
+    preview.dispose();
     openId.dispose();
     super.dispose();
   }
