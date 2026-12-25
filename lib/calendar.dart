@@ -222,6 +222,29 @@ class EntryTile extends StatelessWidget {
                                   : null,
                             ),
                       ),
+                      if (e.alertAt != null) ...[
+                        gap(4),
+                        Row(
+                          children: [
+                            Icon(
+                              e.alert == AlertMode.alarm
+                                  ? Icons.alarm_rounded
+                                  : Icons.notifications_outlined,
+                              size: 15,
+                              color: c.green,
+                            ),
+                            gap(4),
+                            Flexible(
+                              child: Text(
+                                '${e.alert.label} · ${e.alertLabel}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type(12, color: c.green),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       gap(5),
                       Row(
                         children: [

@@ -26,8 +26,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            libayatana-appindicator3-dev libsecret-1-dev libstdc++-12-dev desktop-file-utils xvfb xauth xdotool \
+            libayatana-appindicator3-dev libsecret-1-dev libcanberra-dev libstdc++-12-dev desktop-file-utils xvfb xauth xdotool \
             dbus-x11 python3-dbus python3-gi openbox gnome-keyring libgl1-mesa-dri
+      - name: Check desktop notifications and alarm controls in an isolated session
+        run: |
+          mkdir -p build
+          clang++ -std=c++14 -Wall -Werror -DAPPLICATION_ID='"io.github.qianyuan1437.dayloom"' \
+            linux/runner/reminders.cc linux/runner/reminders_test.cc \
+            $(pkg-config --cflags --libs gio-2.0) -o build/reminders-test
+          timeout 20s dbus-run-session -- /usr/bin/python3 tool/reminders-test-host.py build/reminders-test
       - name: Resolve locked dependencies on pub.dev
         run: |
           sed -i 's|https://pub.flutter-io.cn|https://pub.dev|g' pubspec.lock

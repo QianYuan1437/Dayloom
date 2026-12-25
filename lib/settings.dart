@@ -7,6 +7,7 @@ import 'android_sync.dart';
 import 'appearance.dart';
 import 'entry.dart';
 import 'planner.dart';
+import 'reminder_controls.dart';
 import 'oss.dart';
 import 'scroll.dart';
 import 'style.dart';
@@ -238,6 +239,20 @@ class Settings extends StatelessWidget {
         ],
       ],
     );
+    final alerts = section(Icons.alarm_rounded, '日程提醒', [
+      _SettingSwitch(
+        title: '允许本机提醒',
+        help: Desktop.supported
+            ? '仅对设置了提醒的日程生效。请保持 Dayloom 运行或收起到托盘，退出后无法提醒。'
+            : '可在每条日程中选择通知或闹钟。关闭此开关仅影响本机。',
+        value: p.remindersOn,
+        onChanged: (on) async {
+          p.preferences(remindersOn: on);
+          if (on) await p.reminders.request();
+        },
+      ),
+      ReminderAccess(p),
+    ]);
     final cloud = section(Icons.cloud_outlined, '阿里云 OSS', [
       Row(
         children: [
@@ -419,6 +434,8 @@ class Settings extends StatelessWidget {
           appearance,
           gap(14),
           startup,
+          gap(14),
+          alerts,
           gap(14),
           cloud,
           gap(14),

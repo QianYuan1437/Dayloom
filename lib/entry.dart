@@ -15,11 +15,51 @@ String uniqueId() => List.generate(
   (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
 ).join();
 
+enum AlertMode {
+  off('不提醒'),
+  notification('系统通知'),
+  alarm('闹钟响铃');
+
+  const AlertMode(this.label);
+  final String label;
+}
+
+const leadTimes = <int, String>{
+  0: '开始时',
+  5: '提前 5 分钟',
+  10: '提前 10 分钟',
+  15: '提前 15 分钟',
+  30: '提前 30 分钟',
+  60: '提前 1 小时',
+  120: '提前 2 小时',
+  1440: '提前 1 天',
+  2880: '提前 2 天',
+};
+
 class Entry {
   final String id, title, note;
   final DateTime day;
   final int start, end, category, modified;
   final bool done, deleted;
+  final AlertMode alert;
+  // For timed entries, minutes before start. All-day entries use local
+  // minutes since midnight. Store neither a UTC instant nor a device zone.
+  final int alertMinutes;
+  DateTime? get alertAt {
+    if (alert == AlertMode.off || deleted || done) return null;
+    return DateTime(
+      day.year,
+      day.month,
+      day.day,
+      0,
+      allDay ? alertMinutes : start - alertMinutes,
+    );
+  }
+
+  String get alertLabel => allDay
+      ? '当天 ${clock(alertMinutes)}'
+      : leadTimes[alertMinutes] ?? '提前 $alertMinutes 分钟';
+
   bool get allDay => start == -1;
   const Entry({
     required this.id,
@@ -31,6 +71,8 @@ class Entry {
     this.note = '',
     this.modified = 0,
     this.done = false,
+    this.alert = AlertMode.off,
+    this.alertMinutes = 0,
     this.deleted = false,
   });
 
@@ -50,6 +92,8 @@ class Entry {
     category: category,
     modified: modified ?? this.modified,
     done: done ?? this.done,
+    alert: alert,
+    alertMinutes: alertMinutes,
     deleted: deleted ?? this.deleted,
   );
 
@@ -74,6 +118,8 @@ class Entry {
       'category': category,
       'note': note,
       'done': done,
+      if (alert != AlertMode.off)
+        'reminder': {'mode': alert.name, 'minutes': alertMinutes},
     },
   };
   factory Entry.fromJson(Map<String, dynamic> row) {
@@ -91,7 +137,26 @@ class Entry {
         deleted: true,
       );
     }
+    final reminder = row['reminder'];
+    var alert = AlertMode.off;
+    var minutes = 0;
+    if (reminder != null) {
+      if (reminder is! Map || reminder['minutes'] is! int) {
+        throw const FormatException('无效的提醒时间');
+      }
+      alert = switch (reminder['mode']) {
+        'notification' => AlertMode.notification,
+        'alarm' => AlertMode.alarm,
+        _ => throw const FormatException('无效的提醒方式'),
+      };
+      minutes = reminder['minutes'] as int;
+      if (minutes < 0 || minutes > (row['start'] == -1 ? 1439 : 10080)) {
+        throw const FormatException('提醒时间超出范围');
+      }
+    }
     final e = Entry(
+      alert: alert,
+      alertMinutes: minutes,
       id: id,
       modified: modified,
       title: row['title'] as String,

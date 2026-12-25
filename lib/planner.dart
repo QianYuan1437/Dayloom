@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'entry.dart';
 import 'appearance.dart';
 import 'updates.dart';
+import 'reminders.dart';
 import 'desktop.dart';
 import 'storage.dart';
 import 'oss.dart';
@@ -16,7 +17,11 @@ typedef Exchange =
     Future<List<RowData>> Function(OssConfig, String, List<RowData>);
 
 class Planner extends ChangeNotifier {
-  Planner({this.directory, this.exchange});
+  Planner({this.directory, this.exchange, Reminders? reminders})
+    : reminders = reminders ?? Reminders();
+  final Reminders reminders;
+  bool remindersOn = true;
+  List<Entry> get reminderEntries => remindersOn ? entries : const [];
   final Directory? directory;
   final Exchange? exchange;
   final releases = ReleaseCheck();
@@ -100,6 +105,7 @@ class Planner extends ChangeNotifier {
         }
       }
       iconIndex = (json['icon'] as int? ?? -1).clamp(-1, 7);
+      remindersOn = json['remindersOn'] as bool? ?? true;
       background = json['background'] as bool? ?? true;
       closeToTray = json['tray'] as bool? ?? true;
       autoUpdate = json['updates'] as bool? ?? true;
@@ -230,11 +236,13 @@ class Planner extends ChangeNotifier {
     WindowPreset? window,
     int? minutes,
     bool? background,
+    bool? remindersOn,
     bool? tray,
     bool? updates,
     WindowEffect? effect,
     int? icon,
   }) {
+    this.remindersOn = remindersOn ?? this.remindersOn;
     this.background = background ?? this.background;
     closeToTray = tray ?? closeToTray;
     if (updates != null && updates != autoUpdate) {
@@ -268,6 +276,7 @@ class Planner extends ChangeNotifier {
           'window': preset.name,
           'minutes': syncMinutes,
           'background': background,
+          'remindersOn': remindersOn,
           'tray': closeToTray,
           'updates': autoUpdate,
           'effect': effect.name,
@@ -286,6 +295,7 @@ class Planner extends ChangeNotifier {
         storageError = '本地保存失败，请检查磁盘空间和权限，暂勿退出。';
       }
     }
+    if (storageError == null) reminders.update(reminderEntries);
     notifyListeners();
   }
 
@@ -329,6 +339,7 @@ class Planner extends ChangeNotifier {
   void dispose() {
     _periodic?.cancel();
     _debounce?.cancel();
+    reminders.dispose();
     releases.dispose();
     _lock?.closeSync();
     super.dispose();

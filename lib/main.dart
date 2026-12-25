@@ -32,6 +32,7 @@ Future<void> main(List<String> args) async {
       await session.start(args.contains('--silent'));
       p.releases.automatic(p.autoUpdate);
     }
+    p.reminders.start(p.reminderEntries);
     runApp(Dayloom(p, hide: session?.hide));
     unawaited(Platform.isAndroid ? AndroidSync.connect(p) : p.connect());
   } catch (e) {
@@ -119,8 +120,25 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     page = p.startPage;
+    p.reminders.openId.addListener(_openReminder);
+    if (p.reminders.openId.value != null) _openReminder();
     WidgetsBinding.instance.addObserver(this);
     ticker = Timer.periodic(const Duration(minutes: 1), (_) => updateDay());
+  }
+
+  void _openReminder() {
+    final id = p.reminders.openId.value;
+    if (id == null) return;
+    p.reminders.openId.value = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final event = p.entries.where((e) => e.id == id).firstOrNull;
+      if (event == null) return;
+      jump(0);
+      select(event.day);
+      unawaited(edit(event));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void updateDay() {
@@ -140,6 +158,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       updateDay();
       p.inBackground = false;
+      p.reminders.refresh(p.reminderEntries);
       p.refresh();
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -150,6 +169,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void dispose() {
     ticker.cancel();
+    p.reminders.openId.removeListener(_openReminder);
     WidgetsBinding.instance.removeObserver(this);
     query.dispose();
     scroll.dispose();
@@ -210,7 +230,26 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }
         select(result.first.day);
       }
-      if (result.length > 1) {
+      if (result.first.alert != AlertMode.off && !result.first.done) {
+        await p.reminders.pending;
+        if (!mounted || p.storageError != null) return;
+        final upcoming = result.where(
+          (e) => e.alertAt!.isAfter(DateTime.now()),
+        );
+        final next = upcoming.firstOrNull?.alertAt;
+        final info = !p.remindersOn
+            ? '本机提醒已关闭'
+            : p.reminders.error ??
+                  (!p.reminders.notifications
+                      ? '请在设置中开启系统通知'
+                      : next == null
+                      ? '提醒时间已过，不会补响'
+                      : '下次提醒 ${next.month}/${next.day} ${clock(next.hour * 60 + next.minute)}${p.reminders.exact ? '' : '（可能延迟）'}');
+        message(
+          context,
+          '已保存${result.length > 1 ? ' ${result.length} 条日程' : ''} · $info',
+        );
+      } else if (result.length > 1) {
         message(context, '已创建 ${result.length} 条日程');
       }
     }

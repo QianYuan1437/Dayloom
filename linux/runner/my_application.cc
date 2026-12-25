@@ -1,4 +1,5 @@
 #include "my_application.h"
+#include "reminders.h"
 
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
@@ -13,6 +14,72 @@ struct _MyApplication {
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+namespace {
+using ReminderHandle = std::shared_ptr<Reminders>;
+
+void reminder_status(FlMethodCall* call, const ReminderHandle& service) {
+  g_autoptr(FlValue) status = fl_value_new_map();
+  fl_value_set_string_take(status, "notifications",
+                           fl_value_new_bool(service->available()));
+  fl_value_set_string_take(status, "exact", fl_value_new_bool(true));
+  fl_method_call_respond_success(call, status, nullptr);
+}
+
+void reminder_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
+  auto service = *static_cast<ReminderHandle*>(data);
+  const gchar* method = fl_method_call_get_name(call);
+  FlValue* args = fl_method_call_get_args(call);
+  if (g_str_equal(method, "show")) {
+    auto field = [args](const gchar* key, FlValueType type) -> FlValue* {
+      if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) return nullptr;
+      FlValue* value = fl_value_lookup_string(args, key);
+      return value && fl_value_get_type(value) == type ? value : nullptr;
+    };
+    FlValue* key = field("id", FL_VALUE_TYPE_STRING);
+    FlValue* title = field("title", FL_VALUE_TYPE_STRING);
+    FlValue* body = field("body", FL_VALUE_TYPE_STRING);
+    FlValue* ring = field("ring", FL_VALUE_TYPE_BOOL);
+    if (!key || !title || !body || !ring) {
+      fl_method_call_respond_error(call, "invalid", "Invalid reminder",
+                                   nullptr, nullptr);
+      return;
+    }
+    auto reply = std::shared_ptr<FlMethodCall>(
+        FL_METHOD_CALL(g_object_ref(call)), g_object_unref);
+    service->show(fl_value_get_string(key), fl_value_get_string(title),
+                  fl_value_get_string(body), fl_value_get_bool(ring),
+                  [service, reply](bool ok) {
+      if (ok) {
+        reminder_status(reply.get(), service);
+      } else {
+        fl_method_call_respond_error(reply.get(), "unavailable",
+                                     "Notification service unavailable",
+                                     nullptr, nullptr);
+      }
+    });
+    return;
+  }
+  if (g_str_equal(method, "cancel")) {
+    if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_STRING) {
+      fl_method_call_respond_error(call, "invalid", "Invalid reminder ID",
+                                   nullptr, nullptr);
+      return;
+    }
+    service->cancel(fl_value_get_string(args));
+  } else if (g_str_equal(method, "settings")) {
+    if (!g_spawn_command_line_async("gnome-control-center notifications", nullptr)) {
+      fl_method_call_respond_error(call, "settings", "Cannot open notification settings",
+                                   nullptr, nullptr);
+      return;
+    }
+  } else if (!g_str_equal(method, "status")) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  reminder_status(call, service);
+}
+}  // namespace
 
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
@@ -85,6 +152,15 @@ static void my_application_activate(GApplication* application) {
           fl_method_call_respond_not_implemented(call, nullptr);
         }
       }, window, nullptr);
+
+  g_autoptr(FlMethodChannel) reminders = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dayloom/reminders", FL_METHOD_CODEC(appearance_codec));
+  auto service = new ReminderHandle(std::make_shared<Reminders>(
+      g_application_get_dbus_connection(application)));
+  fl_method_channel_set_method_call_handler(
+      reminders, reminder_call, service,
+      [](gpointer data) { delete static_cast<ReminderHandle*>(data); });
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

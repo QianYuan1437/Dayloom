@@ -34,6 +34,7 @@ internal object SyncRuntime {
                     reply.notImplemented()
                 }
             }
+            ReminderChannel.install(app, it)
             it.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
             engine = it
         }
@@ -43,6 +44,7 @@ internal object SyncRuntime {
 
     fun release() {
         if (--owners == 0) {
+            ReminderChannel.release()
             engine?.destroy()
             engine = null
         }

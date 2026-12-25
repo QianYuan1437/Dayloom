@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "reminders.h"
 
 #include <optional>
 #include <dwmapi.h>
@@ -28,6 +29,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  dayloom::RegisterReminders(flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter::MethodChannel<flutter::EncodableValue> appearance(

@@ -51,6 +51,8 @@ abstract final class AndroidSync {
       if (_interval(p) > 0 && !p.busy) {
         await p.sync();
       }
+      // The headless engine can be destroyed as soon as the job returns.
+      await p.reminders.pending;
       // The next periodic job retries network or authentication failures.
       // Do not ask JobScheduler for extra immediate retries on invalid keys.
       return true;

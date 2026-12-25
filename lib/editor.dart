@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'entry.dart';
 import 'planner.dart';
+import 'reminder_controls.dart';
 import 'style.dart';
 
 Future<DateTime?> pickDay(BuildContext c, DateTime day) => showDatePicker(
@@ -35,6 +36,14 @@ class _EditorState extends State<Editor> {
   late bool all = original?.allDay ?? false;
   late int start = (original != null && !all) ? original!.start : defaultHour();
   late int end = (original != null && !all) ? original!.end : start + 60;
+  late AlertMode alert = original?.alert ?? AlertMode.off;
+  late int lead =
+      original != null && !original!.allDay && alert != AlertMode.off
+      ? original!.alertMinutes
+      : 0;
+  late int at = original?.allDay == true && original?.alert != AlertMode.off
+      ? original!.alertMinutes
+      : 540;
   int repeat = 1;
   String? error;
   int defaultHour() => day == dateOnly(DateTime.now())
@@ -93,6 +102,12 @@ class _EditorState extends State<Editor> {
       start: all ? -1 : start,
       end: all ? -1 : end,
       done: original?.done ?? false,
+      alert: alert,
+      alertMinutes: alert == AlertMode.off
+          ? 0
+          : all
+          ? at
+          : lead,
     );
     final items = [
       first,
@@ -217,6 +232,24 @@ class _EditorState extends State<Editor> {
                     ),
                   ],
                 ),
+              gap(10),
+              ReminderField(
+                planner: widget.planner,
+                day: day,
+                allDay: all,
+                start: start,
+                mode: alert,
+                minutes: all ? at : lead,
+                done: original?.done ?? false,
+                onMode: (value) => setState(() => alert = value),
+                onMinutes: (value) => setState(() {
+                  if (all) {
+                    at = value;
+                  } else {
+                    lead = value;
+                  }
+                }),
+              ),
               if (original == null) ...[
                 gap(10),
                 RoundedChoice<int>(

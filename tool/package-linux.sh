@@ -33,6 +33,7 @@ Exec=dayloom
 Icon=$app_id
 StartupWMClass=$app_id
 Terminal=false
+X-GNOME-UsesNotifications=true
 Categories=Office;Calendar;GTK;
 Keywords=Planner;Calendar;Tasks;
 Keywords[zh_CN]=日程;日历;计划;待办;
@@ -46,8 +47,8 @@ Architecture: amd64
 Maintainer: QianYuan1437 <91074959+QianYuan1437@users.noreply.github.com>
 Homepage: https://github.com/QianYuan1437/Dayloom
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.38), libgtk-3-0t64, libstdc++6, libsecret-1-0, libayatana-appindicator3-1, libglib2.0-bin, libgl1, libegl1, ca-certificates
-Recommends: gnome-keyring, fonts-noto-cjk
+Depends: libc6 (>= 2.38), libgtk-3-0t64, libstdc++6, libsecret-1-0, libcanberra0, sound-theme-freedesktop, libayatana-appindicator3-1, libglib2.0-bin, libgl1, libegl1, ca-certificates
+Recommends: libcanberra-pulse, gnome-keyring, fonts-noto-cjk
 Description: Dayloom personal schedule planner
  Manage local calendar entries with optional Alibaba Cloud OSS sync.
 EOF
