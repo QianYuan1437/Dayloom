@@ -9,6 +9,8 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f8f5;color:#183630;font:16px/1.75 system-ui,"Microsoft YaHei",sans-serif}main,header,footer{max-width:1180px;margin:auto;padding:0 5%}header,nav,.brand,footer,.links{display:flex;align-items:center;justify-content:space-between;gap:24px}header{height:96px}.brand{font-size:23px;font-weight:800;gap:11px}a{color:#146b59;text-decoration:none;font-weight:600}a:hover{text-decoration:underline;text-underline-offset:5px}h1,h2,p{margin:0}h1{font-size:clamp(42px,5.6vw,76px);line-height:1.23;letter-spacing:-.045em;margin:16px 0 22px}h2{font-size:30px;line-height:1.4;margin-bottom:20px}p{color:#49645b}.intro{display:grid;grid-template-columns:4fr 5fr;align-items:center;gap:5%;padding:78px 0 98px}.kicker{font-size:14px;color:#146b59;letter-spacing:2px;font-weight:700}.kicker:before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#edac44;margin-right:9px}.links{justify-content:flex-start;margin-top:30px}.button{display:inline-block;padding:11px 25px;background:#146b59;color:white;border-radius:32px}.button:hover{background:#105444;text-decoration:none}.preview{position:relative;padding:12% 0 20%;background:#dcefe4;border-radius:42% 58% 62% 38%/60% 43% 57% 40%}.desktop,.phone{display:block;box-shadow:0 18px 52px #0e3d3421;border:3px solid white}.desktop{width:100%;border-radius:16px}.phone{width:28%;position:absolute;right:-3%;bottom:1%;border-radius:9%/4%;border:4px solid #1b3832}.intro p{max-width:25em;font-size:17px}.downloads{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}article{background:white;border:1px solid #dde7df;border-radius:26px;padding:26px}h3{font-size:21px;margin:0 0 4px}article p{margin:0 0 20px;font-size:14px}article a{display:inline-block;margin-right:14px}.sync{margin:72px 0;padding:38px;background:#e2f1e9;border-radius:28px;display:grid;grid-template-columns:1fr 2fr;gap:26px}.sync p+p{margin-top:12px}footer{margin-bottom:30px;font-size:14px;color:#59736b}small{display:block;margin-top:16px;color:#587169}a:focus-visible{outline:3px solid #c58115;outline-offset:5px}
 @media(max-width:780px){.intro,.downloads,.sync{grid-template-columns:1fr}.intro{padding:32px 0 70px;gap:34px}.preview{width:95%}.intro p{font-size:16px}header{height:78px}nav{gap:14px;font-size:14px}.brand{font-size:19px}.brand img{width:32px}.sync{padding:26px;margin:42px 0;gap:0}h2{font-size:25px}.links{gap:18px}footer{flex-wrap:wrap}article{padding:22px}}
+.boards{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:26px;align-items:center;margin:70px 0}.boards p+p{margin-top:12px}.boards a.preview-card{display:block;border-radius:24px;overflow:hidden;background:linear-gradient(140deg,#c9e0ce,#e2f1e9 55%,#a4cfbe);padding:6%}.boards img{display:block;width:100%}.boards .home{aspect-ratio:1;object-fit:cover;object-position:center top;border-radius:19px}
+@media(max-width:780px){.boards{margin:42px 0;grid-template-columns:1fr 1fr;gap:14px}.boards div{grid-column:1/-1}.boards a.preview-card{padding:0;border-radius:14px}.boards .home{border-radius:14px}}
 </style>
 </head>
 <body>
@@ -27,7 +29,15 @@
 <article><h3>Windows 11</h3><p>x64 · 安装或解压即用</p><a href="https://github.com/QianYuan1437/Dayloom/releases/latest/download/Dayloom-windows-x64-setup.exe">安装程序 ↓</a><a href="https://github.com/QianYuan1437/Dayloom/releases/latest/download/Dayloom-windows-x64.zip">便携包 ↓</a></article>
 <article><h3>Android 16</h3><p>通用 APK · 支持 ARM 与 x86_64</p><a href="https://github.com/QianYuan1437/Dayloom/releases/latest/download/Dayloom-android.apk">下载 APK ↓</a></article>
 <article><h3>Ubuntu 24.04+</h3><p>amd64 · 适用于桌面系统</p><a href="https://github.com/QianYuan1437/Dayloom/releases/latest/download/Dayloom-linux-amd64.deb">下载 DEB ↓</a></article>
-</div><small>v1.5.0　·　<a href="https://github.com/QianYuan1437/Dayloom/releases/latest">安装说明与 SHA-256 校验值</a></small>
+</div><small>v1.6.0　·　<a href="https://github.com/QianYuan1437/Dayloom/releases/latest">安装说明与 SHA-256 校验值</a></small>
+</section>
+<section class="boards" id="widgets">
+<div><h2>把待办留在桌面</h2>
+<p>打开「设置 → 桌面待办」，在 Windows 上固定卡片，或在 Android 上添加到主屏。点圆圈勾掉一项，点加号随手记下下一件事。</p>
+<p>可以只看今天，也可以看今起 7 天。卡片背景的不透明度可单独调整。</p>
+<p><a href="widget-dark.png">查看深色卡片</a> · <a href="https://github.com/QianYuan1437/Dayloom#桌面待办">添加方法</a></p></div>
+<a class="preview-card" href="widget-light.png"><img loading="lazy" src="widget-light.png" alt="Windows 桌面上的圆角七日待办卡片"></a>
+<a href="widget-android.png"><img class="home" loading="lazy" src="widget-android.png" alt="Android 16 主屏上的半透明待办小组件"></a>
 </section>
 <section class="sync"><h2>到点提醒，<br>提前也行</h2><div><p>编辑日程时可选系统通知或闹钟响铃，最早可提前 7 天。全天事项可以指定当天几点提醒。提醒跟着日程同步，每台设备都能单独关闭。<a href="alarm.png">设置日程提醒</a> · <a href="test-alarm.png">铃声和测试</a> · <a href="lockscreen.png">预览锁屏闹钟</a></p><p>手机和电脑都可选择自己的铃声，稍后提醒间隔可选 5、10、15 或 30 分钟。在「设置 → 日程提醒」中可立即测试，也可以选「10 秒后」再锁屏，查看 Android 全屏闹钟。请在 Android 允许通知、精确闹钟和全屏显示，电脑端可收起到托盘保持运行。<a href="https://github.com/QianYuan1437/Dayloom#日程提醒">查看提醒设置</a></p></div></section>
 <section class="sync" id="sync"><h2>用自己的 OSS<br>同步日程</h2><div><p>打开「设置 → 连接 OSS」，填写私有桶、地域、专用目录和 RAM 密钥。每台设备使用相同的桶与目录。Windows 还可以从 OSS Sync 选择桶和地域。</p>
