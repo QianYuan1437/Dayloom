@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'entry.dart';
 import 'appearance.dart';
@@ -11,17 +12,26 @@ import 'reminders.dart';
 import 'desktop.dart';
 import 'storage.dart';
 import 'oss.dart';
+import 'style.dart' show palettes, accents;
+
+part 'todo_board.dart';
 
 typedef RowData = Map<String, dynamic>;
 typedef Exchange =
     Future<List<RowData>> Function(OssConfig, String, List<RowData>);
 
 class Planner extends ChangeNotifier {
-  Planner({this.directory, this.exchange, Reminders? reminders})
-    : reminders = reminders ?? Reminders() {
+  Planner({
+    this.directory,
+    this.exchange,
+    Reminders? reminders,
+    TodoBoard? board,
+  }) : board = board ?? TodoBoard(),
+       reminders = reminders ?? Reminders() {
     this.reminders.savePreferences = _save;
   }
   final Reminders reminders;
+  final TodoBoard board;
   bool remindersOn = true;
   List<Entry> get reminderEntries => remindersOn ? entries : const [];
   final Directory? directory;
@@ -89,6 +99,7 @@ class Planner extends ChangeNotifier {
         throw const FormatException();
       }
       device = json['device'] as String;
+      board._restore(json['board']);
       mode = ThemeMode.values.byName(json['theme']);
       preset =
           WindowPreset.values
@@ -286,6 +297,7 @@ class Planner extends ChangeNotifier {
         final body = jsonEncode({
           'version': 1,
           'device': device,
+          if (board.supported) 'board': board.settings,
           'theme': mode.name,
           'accent': accentIndex,
           'startPage': startPage,
@@ -316,7 +328,10 @@ class Planner extends ChangeNotifier {
         storageError = '本地保存失败，请检查磁盘空间和权限，暂勿退出。';
       }
     }
-    if (storageError == null) reminders.update(reminderEntries);
+    if (storageError == null) {
+      reminders.update(reminderEntries);
+      board.update();
+    }
     notifyListeners();
   }
 
@@ -360,6 +375,7 @@ class Planner extends ChangeNotifier {
   void dispose() {
     _periodic?.cancel();
     _debounce?.cancel();
+    board.dispose();
     reminders.dispose();
     releases.dispose();
     _lock?.closeSync();

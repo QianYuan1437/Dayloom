@@ -1,7 +1,7 @@
 name: dayloom
 description: "日织 Dayloom，离线优先的个人日程本"
 publish_to: none
-version: 1.5.0+7
+version: 1.6.0+8
 environment:
   sdk: ^3.11.0
 dependencies:

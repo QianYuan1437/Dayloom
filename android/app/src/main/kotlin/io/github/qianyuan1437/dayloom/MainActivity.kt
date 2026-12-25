@@ -7,11 +7,15 @@ import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
     override fun provideFlutterEngine(context: Context): FlutterEngine =
-        SyncRuntime.acquire(context).also { ReminderChannel.attach(this) }
+        SyncRuntime.acquire(context).also {
+            ReminderChannel.attach(this)
+            WidgetChannel.open(intent)
+        }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         ReminderChannel.open(intent)
+        WidgetChannel.open(intent)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

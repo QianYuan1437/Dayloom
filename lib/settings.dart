@@ -240,6 +240,65 @@ class Settings extends StatelessWidget {
         ],
       ],
     );
+    final board = p.board;
+    final widgetPanel = section(Icons.widgets_outlined, '桌面待办', [
+      if (board.windows)
+        _SettingSwitch(
+          title: '固定待办到桌面',
+          help: '拖动标题调整位置，拖动右下角调整大小。收起到托盘后仍会显示，完全退出后隐藏。',
+          value: board.enabled,
+          onChanged: (v) => board.configure(pin: v),
+        ),
+      setting(
+        '显示范围',
+        RoundedChoice<int>(
+          label: '显示范围',
+          value: board.days,
+          options: const {1: '仅今天', 7: '今起 7 天'},
+          onSelected: (v) => board.configure(range: v),
+        ),
+        width: compact ? 164 : 218,
+      ),
+      setting('卡片不透明度', _BoardOpacity(board), width: compact ? 204 : 284),
+      ListenableBuilder(
+        listenable: board,
+        builder: (c, _) => Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (board.android)
+              FilledButton.tonalIcon(
+                icon: Icon(
+                  board.pinned
+                      ? Icons.widgets_outlined
+                      : Icons.add_to_home_screen_rounded,
+                  size: 18,
+                ),
+                label: Text(board.pinned ? '已添加 · 再添加' : '添加到主屏'),
+                onPressed: () async {
+                  final requested = await board.requestPin();
+                  if (!requested && c.mounted) {
+                    message(c, '请长按主屏空白处，进入「小组件」，找到 Dayloom 并拖到主屏。');
+                  }
+                },
+              ),
+            if (board.windows && board.enabled)
+              TextButton.icon(
+                onPressed: board.resetPosition,
+                icon: const Icon(Icons.center_focus_strong_rounded, size: 18),
+                label: const Text('重置位置和大小'),
+              ),
+            if (board.error != null) ...[
+              Text(board.error!, style: type(13, color: c.colors.error)),
+              TextButton(
+                onPressed: () => board.update(force: true),
+                child: const Text('重试'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ]);
     final alerts = section(Icons.alarm_rounded, '日程提醒', [
       _SettingSwitch(
         title: '允许本机提醒',
@@ -498,11 +557,48 @@ class Settings extends StatelessWidget {
           gap(14),
           alerts,
           gap(14),
+          if (board.supported) ...[widgetPanel, gap(14)],
           cloud,
           gap(14),
           updates,
         ],
       ),
+    );
+  }
+}
+
+class _BoardOpacity extends StatefulWidget {
+  const _BoardOpacity(this.board);
+  final TodoBoard board;
+  @override
+  State<_BoardOpacity> createState() => _BoardOpacityState();
+}
+
+class _BoardOpacityState extends State<_BoardOpacity> {
+  int? dragging;
+  @override
+  Widget build(BuildContext context) {
+    final board = widget.board;
+    final percent = dragging ?? board.opacity;
+    return Row(
+      children: [
+        Expanded(
+          child: Slider(
+            min: board.android ? 0 : 20,
+            max: 100,
+            divisions: board.android ? 100 : 80,
+            value: percent.toDouble(),
+            label: '$percent%',
+            semanticFormatterCallback: (v) => '${v.round()}%',
+            onChanged: (v) => setState(() => dragging = v.round()),
+            onChangeEnd: (v) {
+              setState(() => dragging = null);
+              board.configure(percent: v.round());
+            },
+          ),
+        ),
+        Text('$percent%', style: type(14, color: context.green)),
+      ],
     );
   }
 }

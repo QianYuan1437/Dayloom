@@ -15,7 +15,7 @@ class DesktopSession with WindowListener, TrayListener {
   bool _registered = false, _quitting = false;
   bool _maximize = false;
   String? _icon;
-  (bool, String?)? _menuState;
+  (bool, String?, bool)? _menuState;
   Future<void> _pending = Future.value();
 
   // A successful AppIndicator registration alone doesn't guarantee that the
@@ -75,12 +75,21 @@ class DesktopSession with WindowListener, TrayListener {
             }
             _icon = icon;
           }
-          final state = (p.config != null, p.releases.available);
+          final state = (
+            p.config != null,
+            p.releases.available,
+            p.board.enabled,
+          );
           if (_menuState == state) return;
           await trayManager.setContextMenu(
             Menu(
               items: [
                 MenuItem(key: 'show', label: '显示 Dayloom'),
+                if (p.board.windows)
+                  MenuItem(
+                    key: 'board',
+                    label: state.$3 ? '取消固定桌面待办' : '固定待办到桌面',
+                  ),
                 if (state.$1) MenuItem(key: 'sync', label: '立即同步'),
                 if (state.$2 != null)
                   MenuItem(key: 'update', label: '查看新版本 ${state.$2}'),
@@ -171,6 +180,8 @@ class DesktopSession with WindowListener, TrayListener {
     switch (menuItem.key) {
       case 'show':
         unawaited(show());
+      case 'board':
+        p.board.configure(pin: !p.board.enabled);
       case 'sync':
         unawaited(p.sync());
       case 'update':

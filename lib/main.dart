@@ -33,6 +33,7 @@ Future<void> main(List<String> args) async {
       p.releases.automatic(p.autoUpdate);
     }
     p.reminders.start(p.reminderEntries);
+    p.board.start(p, show: session?.show);
     runApp(Dayloom(p, hide: session?.hide));
     unawaited(Platform.isAndroid ? AndroidSync.connect(p) : p.connect());
   } catch (e) {
@@ -120,10 +121,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     page = p.startPage;
+    p.board.action.addListener(_boardAction);
+    if (p.board.action.value != null) _boardAction();
     p.reminders.openId.addListener(_openReminder);
     if (p.reminders.openId.value != null) _openReminder();
     WidgetsBinding.instance.addObserver(this);
     ticker = Timer.periodic(const Duration(minutes: 1), (_) => updateDay());
+  }
+
+  void _boardAction() {
+    final target = p.board.action.value;
+    if (target == null) return;
+    p.board.action.value = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final event = target.id == null
+          ? null
+          : p.entries.where((e) => e.id == target.id).firstOrNull;
+      if (target.method == 'open' && event == null) return;
+      jump(0);
+      select(event?.day ?? dateOnly(DateTime.now()));
+      if (target.method != 'today') unawaited(edit(event));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _openReminder() {
@@ -144,6 +164,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void updateDay() {
     final now = dateOnly(DateTime.now());
     if (now != today) {
+      p.board.update();
       setState(() {
         if (day == today) {
           day = now;
@@ -169,6 +190,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void dispose() {
     ticker.cancel();
+    p.board.action.removeListener(_boardAction);
     p.reminders.openId.removeListener(_openReminder);
     WidgetsBinding.instance.removeObserver(this);
     query.dispose();
@@ -485,6 +507,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               TextButton(
                 onPressed: () => select(today),
                 child: const Text('今天'),
+              ),
+            if (desktop && page == 0 && p.board.windows)
+              IconButton(
+                tooltip: p.board.enabled ? '取消固定桌面待办' : '固定待办到桌面',
+                onPressed: () => p.board.configure(pin: !p.board.enabled),
+                icon: Icon(
+                  p.board.enabled
+                      ? Icons.push_pin_rounded
+                      : Icons.push_pin_outlined,
+                  color: p.board.enabled ? c.green : null,
+                  size: 21,
+                ),
               ),
             arrows(page == 1),
             if (desktop)

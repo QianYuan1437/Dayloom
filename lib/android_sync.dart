@@ -52,7 +52,7 @@ abstract final class AndroidSync {
         await p.sync();
       }
       // The headless engine can be destroyed as soon as the job returns.
-      await p.reminders.pending;
+      await Future.wait([p.reminders.pending, p.board.pending]);
       // The next periodic job retries network or authentication failures.
       // Do not ask JobScheduler for extra immediate retries on invalid keys.
       return true;
