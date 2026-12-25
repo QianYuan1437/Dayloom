@@ -44,11 +44,15 @@ internal object ReminderChannel {
                             }
                         }
                     }
+                    "pickRingtone" -> AlarmTone.pick(requireNotNull(activity), reply)
+                    "resetRingtone" -> AlarmTone.reset(app, reply)
                     "request" -> request(app, reply)
                     "settings" -> {
                         val host = requireNotNull(activity)
                         val target = Uri.parse("package:${app.packageName}")
                         val intent = when {
+                            call.arguments == "fullScreen" && Build.VERSION.SDK_INT >= 34 ->
+                                Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, target)
                             call.arguments == "exact" && Build.VERSION.SDK_INT >= 31 ->
                                 Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, target)
                             Build.VERSION.SDK_INT >= 26 ->
@@ -113,6 +117,7 @@ internal object ReminderChannel {
 
     fun detach(host: MainActivity) {
         if (activity !== host) return
+        AlarmTone.detach(host)
         activity = null
         onPermissionResult(host, REQUEST)
     }
