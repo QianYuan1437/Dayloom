@@ -89,8 +89,14 @@ internal object Reminders {
         } ?: previous.values
 
         val notifications = app.getSystemService(NotificationManager::class.java)!!
-        val active = notifications.activeNotifications.filter { it.id == ALERT_ID }
-            .associateBy { it.tag }.toMutableMap()
+        // System broadcasts see pending events only. Only a complete snapshot
+        // from Flutter can tell us which previously posted alerts are stale.
+        val active = mutableMapOf<String, Notification>()
+        if (replacement != null) {
+            for (post in notifications.activeNotifications) {
+                if (post.id == ALERT_ID && post.tag != null) active[post.tag] = post.notification
+            }
+        }
         val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)
         val now = System.currentTimeMillis()
         val pending = JSONArray()
@@ -115,7 +121,7 @@ internal object Reminders {
                 }
                 // A sync refresh keeps an alert on screen only if the event
                 // (including title, mode and local fire time) still matches.
-                val shown = active[item.id]?.notification
+                val shown = active[item.id]
                 if (shown?.extras?.getString(ALERT_SPEC) == item.json().toString()) {
                     active.remove(item.id)
                 }
