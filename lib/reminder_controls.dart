@@ -9,9 +9,14 @@ import 'style.dart';
 
 /// Permissions are local to a device even when an alarm came from OSS.
 class ReminderAccess extends StatelessWidget {
-  const ReminderAccess(this.planner, {super.key, this.compact = false});
+  const ReminderAccess(
+    this.planner, {
+    super.key,
+    this.compact = false,
+    this.alarm = true,
+  });
   final Planner planner;
-  final bool compact;
+  final bool compact, alarm;
 
   @override
   Widget build(BuildContext context) {
@@ -24,16 +29,23 @@ class ReminderAccess extends StatelessWidget {
       builder: (c, _) {
         final blocked = !service.notifications;
         final late = service.android && !service.exact;
+        final needsScreen = alarm && service.android && !service.fullScreen;
         final status =
             service.error ??
             (blocked
                 ? '系统通知未开启'
                 : late
                 ? '未授权精确闹钟，提醒可能延迟'
-                : service.android
-                ? '系统通知与精确闹钟已开启'
+                : needsScreen
+                ? '未允许锁屏全屏显示，闹钟将通过通知提醒'
+                : service.android && alarm
+                ? '通知、精确闹钟和锁屏全屏显示已开启'
                 : '系统通知已开启');
-        if (compact && !late && !blocked && service.error == null) {
+        if (compact &&
+            !late &&
+            !blocked &&
+            !needsScreen &&
+            service.error == null) {
           return const SizedBox.shrink();
         }
         return Padding(
@@ -65,6 +77,14 @@ class ReminderAccess extends StatelessWidget {
                 TextButton(
                   onPressed: () => service.settings('exact'),
                   child: const Text('允许精确闹钟'),
+                ),
+              if (alarm &&
+                  service.android &&
+                  !blocked &&
+                  (!compact || needsScreen))
+                TextButton(
+                  onPressed: () => service.settings('fullScreen'),
+                  child: Text(needsScreen ? '允许锁屏全屏显示' : '全屏设置'),
                 ),
             ],
           ),
@@ -231,7 +251,11 @@ class ReminderField extends StatelessWidget {
               ],
             ),
           ),
-          ReminderAccess(planner, compact: true),
+          ReminderAccess(
+            planner,
+            compact: true,
+            alarm: mode == AlertMode.alarm,
+          ),
         ],
       ],
     );

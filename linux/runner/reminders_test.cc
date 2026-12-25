@@ -42,28 +42,39 @@ int ca_context_cancel(ca_context*, uint32_t) {
 
 int main() {
   g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-  auto service = std::make_shared<Reminders>(bus, 1);
+  const std::string at = "2026-12-24T15:07:00.000";
+  int snoozed = 0;
+  auto snooze = [&](const std::string& id, const std::string& original) {
+    assert(id == "6" && original == at);
+    assert(stopped == 4);
+    ++snoozed;
+  };
+  auto service = std::make_shared<Reminders>(bus, snooze, 1);
   assert(service->available());
   int deliveries = 0;
   auto done = [&deliveries](bool ok) {
     assert(ok);
     ++deliveries;
   };
-  service->show("1", "notice", "会议 & 练习", false, done);
-  service->show("2", "early", "会议 & 练习", true, done);
+  service->show("1", "notice", "会议 & 练习", false, done, at);
+  service->show("2", "early", "会议 & 练习", true, done, at, 5);
   service->cancel("2");
   pump(300);
   assert(deliveries == 2 && played == 0);
   service->cancel("1");
-  service->show("3", "action", "会议 & 练习", true, done);
+  service->show("3", "action", "会议 & 练习", true, done, at, 30);
   pump(400);
   assert(played == 1 && stopped == 1);
-  service->show("4", "dismiss", "会议 & 练习", true, done);
+  service->show("4", "dismiss", "会议 & 练习", true, done, at, 99);
   pump(400);
   assert(played == 2 && stopped == 2);
-  service->show("5", "timeout", "会议 & 练习", true, done);
+  service->show("5", "timeout", "会议 & 练习", true, done, at);
   pump(1500);
   assert(played == 3 && stopped == 3 && deliveries == 5);
   service->cancel("5");
-  pump(200);
+  // A delayed action for the superseded instance must not snooze its replacement.
+  service->show("6", "replace", "会议 & 练习", true, done, "obsolete");
+  service->show("6", "snooze", "会议 & 练习", true, done, at, 15);
+  pump(500);
+  assert(played == 4 && stopped == 4 && deliveries == 7 && snoozed == 1);
 }

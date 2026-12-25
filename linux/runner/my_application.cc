@@ -18,6 +18,24 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 namespace {
 using ReminderHandle = std::shared_ptr<Reminders>;
 
+Reminders::SnoozeHandler snooze_handler(FlMethodChannel* channel) {
+  // The channel owns the service. Avoid retaining it through the callback.
+  auto weak = std::shared_ptr<GWeakRef>(new GWeakRef, [](GWeakRef* ref) {
+    g_weak_ref_clear(ref);
+    delete ref;
+  });
+  g_weak_ref_init(weak.get(), channel);
+  return [weak](const std::string& id, const std::string& at) {
+    g_autoptr(FlMethodChannel) channel =
+        static_cast<FlMethodChannel*>(g_weak_ref_get(weak.get()));
+    if (!channel) return;
+    g_autoptr(FlValue) args = fl_value_new_map();
+    fl_value_set_string_take(args, "id", fl_value_new_string(id.c_str()));
+    fl_value_set_string_take(args, "at", fl_value_new_string(at.c_str()));
+    fl_method_channel_invoke_method(channel, "snooze", args, nullptr, nullptr, nullptr);
+  };
+}
+
 void reminder_status(FlMethodCall* call, const ReminderHandle& service) {
   g_autoptr(FlValue) status = fl_value_new_map();
   fl_value_set_string_take(status, "notifications",
@@ -40,6 +58,8 @@ void reminder_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     FlValue* title = field("title", FL_VALUE_TYPE_STRING);
     FlValue* body = field("body", FL_VALUE_TYPE_STRING);
     FlValue* ring = field("ring", FL_VALUE_TYPE_BOOL);
+    FlValue* at = field("at", FL_VALUE_TYPE_STRING);
+    FlValue* snooze = field("snooze", FL_VALUE_TYPE_INT);
     if (!key || !title || !body || !ring) {
       fl_method_call_respond_error(call, "invalid", "Invalid reminder",
                                    nullptr, nullptr);
@@ -57,7 +77,7 @@ void reminder_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                                      "Notification service unavailable",
                                      nullptr, nullptr);
       }
-    });
+    }, at ? fl_value_get_string(at) : "", snooze ? fl_value_get_int(snooze) : 10);
     return;
   }
   if (g_str_equal(method, "cancel")) {
@@ -157,7 +177,7 @@ static void my_application_activate(GApplication* application) {
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "dayloom/reminders", FL_METHOD_CODEC(appearance_codec));
   auto service = new ReminderHandle(std::make_shared<Reminders>(
-      g_application_get_dbus_connection(application)));
+      g_application_get_dbus_connection(application), snooze_handler(reminders)));
   fl_method_channel_set_method_call_handler(
       reminders, reminder_call, service,
       [](gpointer data) { delete static_cast<ReminderHandle*>(data); });

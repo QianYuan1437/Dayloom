@@ -18,7 +18,9 @@ typedef Exchange =
 
 class Planner extends ChangeNotifier {
   Planner({this.directory, this.exchange, Reminders? reminders})
-    : reminders = reminders ?? Reminders();
+    : reminders = reminders ?? Reminders() {
+    this.reminders.saveSnooze = _save;
+  }
   final Reminders reminders;
   bool remindersOn = true;
   List<Entry> get reminderEntries => remindersOn ? entries : const [];
@@ -105,6 +107,10 @@ class Planner extends ChangeNotifier {
         }
       }
       iconIndex = (json['icon'] as int? ?? -1).clamp(-1, 7);
+      if (snoozeOptions.containsKey(json['snoozeMinutes'])) {
+        reminders.snoozeMinutes = json['snoozeMinutes'] as int;
+      }
+      reminders.restoreSnoozes(json['snoozes']);
       remindersOn = json['remindersOn'] as bool? ?? true;
       background = json['background'] as bool? ?? true;
       closeToTray = json['tray'] as bool? ?? true;
@@ -237,11 +243,15 @@ class Planner extends ChangeNotifier {
     int? minutes,
     bool? background,
     bool? remindersOn,
+    int? snoozeMinutes,
     bool? tray,
     bool? updates,
     WindowEffect? effect,
     int? icon,
   }) {
+    if (snoozeMinutes != null && snoozeOptions.containsKey(snoozeMinutes)) {
+      reminders.snoozeMinutes = snoozeMinutes;
+    }
     this.remindersOn = remindersOn ?? this.remindersOn;
     this.background = background ?? this.background;
     closeToTray = tray ?? closeToTray;
@@ -277,6 +287,9 @@ class Planner extends ChangeNotifier {
           'minutes': syncMinutes,
           'background': background,
           'remindersOn': remindersOn,
+          'snoozeMinutes': reminders.snoozeMinutes,
+          if (!reminders.android)
+            'snoozes': reminders.localSnoozes(reminderEntries),
           'tray': closeToTray,
           'updates': autoUpdate,
           'effect': effect.name,

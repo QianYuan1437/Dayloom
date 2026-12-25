@@ -8,8 +8,8 @@ constexpr char kPath[] = "/org/freedesktop/Notifications";
 constexpr guint kPlayback = 1;
 }  // namespace
 
-Reminders::Reminders(GDBusConnection* bus, guint ring_seconds)
-    : ring_seconds_(ring_seconds) {
+Reminders::Reminders(GDBusConnection* bus, SnoozeHandler snooze, guint ring_seconds)
+    : snooze_(std::move(snooze)), ring_seconds_(ring_seconds) {
   if (!bus) return;
   proxy_ = g_dbus_proxy_new_sync(bus, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
                                  nullptr, kService, kPath, kService,
@@ -58,7 +58,8 @@ bool Reminders::available() const {
 }
 
 void Reminders::show(const std::string& key, const char* title, const char* body,
-                     bool ring, std::function<void(bool)> done) {
+                     bool ring, std::function<void(bool)> done,
+                     const std::string& at, gint64 minutes) {
   if (!available()) return done(false);
   cancel(key);
   auto item = std::make_shared<Item>();
@@ -71,6 +72,16 @@ void Reminders::show(const std::string& key, const char* title, const char* body
   g_variant_builder_add(&hints, "{sv}", "urgency",
                         g_variant_new_byte(ring ? 2 : 1));
   if (ring) {
+    if (snooze_ && !at.empty()) {
+      item->at = at;
+      if (minutes != 5 && minutes != 10 && minutes != 15 && minutes != 30) {
+        minutes = 10;
+      }
+      g_autofree gchar* label = g_strdup_printf(
+          "稍后提醒（%d 分钟）", static_cast<int>(minutes));
+      g_variant_builder_add(&actions, "s", "snooze");
+      g_variant_builder_add(&actions, "s", label);
+    }
     g_variant_builder_add(&actions, "s", "stop");
     g_variant_builder_add(&actions, "s", "停止响铃");
     g_variant_builder_add(&hints, "{sv}", "suppress-sound",
@@ -79,7 +90,8 @@ void Reminders::show(const std::string& key, const char* title, const char* body
   g_autofree gchar* escaped = g_markup_escape_text(body, -1);
   auto args = g_variant_new("(susssasa{sv}i)", "Dayloom", 0u, APPLICATION_ID,
                             title, escaped, &actions, &hints, ring ? 0 : -1);
-  auto pending = new Pending{shared_from_this(), key, item, ring, std::move(done)};
+  auto pending = new Pending{shared_from_this(), key, item, generation_, ring,
+                             std::move(done)};
   g_dbus_proxy_call(proxy_, "Notify", args, G_DBUS_CALL_FLAGS_NONE, 5000,
                     nullptr, sent, pending);
 }
@@ -90,6 +102,8 @@ void Reminders::sent(GObject* source, GAsyncResult* result, gpointer data) {
   g_autoptr(GVariant) reply = g_dbus_proxy_call_finish(proxy, result, nullptr);
   auto self = pending->receiver.lock();
   if (!self) return;
+  // Never close a reused ID on a new server on behalf of an older request.
+  if (self->generation_ != pending->generation) return pending->done(false);
   auto it = self->items_.find(pending->key);
   const bool current = it != self->items_.end() && it->second == pending->item;
   if (!reply || !g_variant_is_of_type(reply, G_VARIANT_TYPE("(u)"))) {
@@ -117,11 +131,11 @@ void Reminders::sent(GObject* source, GAsyncResult* result, gpointer data) {
 
 void Reminders::signal(const gchar* name, GVariant* params) {
   guint id;
+  const gchar* action = nullptr;
   if (g_str_equal(name, "ActionInvoked") &&
       g_variant_is_of_type(params, G_VARIANT_TYPE("(us)"))) {
-    const gchar* action;
     g_variant_get(params, "(u&s)", &id, &action);
-    if (!g_str_equal(action, "stop")) return;
+    if (!g_str_equal(action, "stop") && !g_str_equal(action, "snooze")) return;
   } else if (g_str_equal(name, "NotificationClosed") &&
              g_variant_is_of_type(params, G_VARIANT_TYPE("(uu)"))) {
     guint reason;
@@ -129,9 +143,17 @@ void Reminders::signal(const gchar* name, GVariant* params) {
   } else {
     return;
   }
+  if (!id) return;  // No action can refer to a pending Notify request.
   for (auto it = items_.begin(); it != items_.end(); ++it) {
     if (it->second->id != id) continue;
-    if (g_str_equal(name, "ActionInvoked")) {
+    if (action && g_str_equal(action, "snooze")) {
+      if (it->second->at.empty()) return;
+      const auto key = it->first;
+      const auto at = std::move(it->second->at);
+      // Consume the action before calling Dart, even if Dart reschedules now.
+      cancel(key);
+      snooze_(key, at);
+    } else if (action) {
       cancel(it->first);
     } else {
       items_.erase(it);
@@ -154,6 +176,7 @@ void Reminders::cancel(const std::string& key) {
 }
 
 void Reminders::clear() {
+  ++generation_;
   items_.clear();
   stop_if_idle();
 }

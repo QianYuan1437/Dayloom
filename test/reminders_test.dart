@@ -80,12 +80,13 @@ void main() {
       final first = Planner(directory: dir);
       await first.load();
       first.put([alarm, notice]);
-      first.preferences(remindersOn: false);
+      first.preferences(remindersOn: false, snoozeMinutes: 15);
       expect(first.reminderEntries, isEmpty);
       first.dispose();
       final next = Planner(directory: dir);
       await next.load();
       expect(next.remindersOn, isFalse);
+      expect(next.reminders.snoozeMinutes, 15);
       next.preferences(remindersOn: true);
       expect(next.reminderEntries.first.alertAt, notice.alertAt);
       expect(next.reminderEntries.last.alert, AlertMode.alarm);
@@ -238,6 +239,181 @@ void main() {
       expect(calls.where((c) => c.method == 'request'), hasLength(1));
       expect(calls.last.arguments, 'exact');
       service.dispose();
+    },
+  );
+
+  Future<void> snooze(MethodCall original) async {
+    await messenger.handlePlatformMessage(
+      Reminders.channel.name,
+      Reminders.channel.codec.encodeMethodCall(
+        MethodCall('snooze', {
+          'id': original.arguments['id'],
+          'at': original.arguments['at'],
+        }),
+      ),
+      null,
+    );
+  }
+
+  test(
+    'desktop snooze is written to local storage without changing the synced entry',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dayloom-snooze');
+      addTearDown(() => dir.delete(recursive: true));
+      var now = alarm.alertAt!.subtract(const Duration(seconds: 1));
+      Planner create() => Planner(
+        directory: dir,
+        reminders: Reminders(android: false, now: () => now),
+      );
+      final first = create();
+      await first.load();
+      first.put([alarm]);
+      final json = first.entries.single.toJson();
+      first.reminders.start(first.reminderEntries);
+      now = alarm.alertAt!;
+      first.reminders.refresh(first.reminderEntries);
+      await snooze(calls.singleWhere((e) => e.method == 'show'));
+      first.dispose();
+      final second = create();
+      await second.load();
+      second.reminders.start(second.reminderEntries);
+      expect(second.entries.single.toJson(), json);
+      expect(second.reminders.localSnoozes(second.entries).keys, [alarm.id]);
+      second.preferences(remindersOn: false);
+      second.dispose();
+      final third = create();
+      await third.load();
+      third.preferences(remindersOn: true);
+      third.reminders.start(third.reminderEntries);
+      expect(third.reminders.localSnoozes(third.entries), isEmpty);
+      third.dispose();
+    },
+  );
+
+  testWidgets(
+    'desktop snooze is local, repeatable and survives refresh and restart',
+    (t) async {
+      final at = alarm.alertAt!;
+      var now = at.subtract(const Duration(seconds: 2));
+      final r = Reminders(android: false, now: () => now);
+      final p = Planner(reminders: r)..put([alarm]);
+      p.preferences(snoozeMinutes: 5);
+      r.start(p.reminderEntries);
+      now = at;
+      await t.pump(const Duration(seconds: 2));
+      final original = calls.singleWhere((e) => e.method == 'show');
+      expect(original.arguments['snooze'], 5);
+      await snooze(original);
+      await snooze(original);
+      final state = r.localSnoozes(p.entries);
+      expect(state.keys, [alarm.id]);
+      expect(p.entries.single.alertAt, at);
+      expect(p.entries.single.toJson(), isNot(contains('snoozes')));
+      expect(r.localSnoozes([alarm.change(done: true)]), isEmpty);
+      p.dispose();
+
+      final resumed = Reminders(android: false, now: () => now);
+      resumed.restoreSnoozes(state);
+      resumed.start([alarm]);
+      now = at.add(const Duration(minutes: 4));
+      resumed.refresh([alarm]);
+      await t.pump(const Duration(minutes: 4));
+      expect(calls.where((e) => e.method == 'show'), hasLength(1));
+      now = at.add(const Duration(minutes: 5));
+      await t.pump(const Duration(minutes: 1));
+      final deliveries = calls.where((e) => e.method == 'show').toList();
+      expect(deliveries, hasLength(2));
+      expect(deliveries.last.arguments['at'], now.toIso8601String());
+      await snooze(original); // A late action from the first toast is obsolete.
+      expect(resumed.localSnoozes([alarm]), isEmpty);
+      await snooze(deliveries.last);
+      expect(resumed.localSnoozes([alarm]), isNotEmpty);
+      resumed.update([alarm.change(done: true)]);
+      resumed.update([alarm]);
+      now = now.add(const Duration(minutes: 10));
+      await t.pump(const Duration(minutes: 10));
+      expect(calls.where((e) => e.method == 'show'), hasLength(2));
+      resumed.dispose();
+    },
+  );
+
+  testWidgets(
+    'edits and mute discard pending desktop snoozes and stale callbacks',
+    (t) async {
+      for (final updated in <List<Entry>>[
+        [],
+        [alarm.change(day: addDays(day, 1))],
+        [alarm.change(done: true)],
+      ]) {
+        calls.clear();
+        var now = alarm.alertAt!.subtract(const Duration(seconds: 1));
+        final r = Reminders(android: false, now: () => now);
+        r.start([alarm]);
+        now = alarm.alertAt!;
+        await t.pump(const Duration(seconds: 1));
+        final shown = calls.singleWhere((e) => e.method == 'show');
+        await snooze(shown);
+        r.update(updated);
+        await snooze(shown);
+        now = now.add(const Duration(minutes: 10));
+        await t.pump(const Duration(minutes: 10));
+        expect(calls.where((e) => e.method == 'show'), hasLength(1));
+        expect(r.localSnoozes([alarm]), isEmpty);
+        r.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'Android settings handle permissions, custom sound and rescheduling on a narrow screen',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(360, 720);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      var fullScreen = false, custom = false;
+      messenger.setMockMethodCallHandler(Reminders.channel, (call) async {
+        calls.add(call);
+        if (call.method == 'settings' && call.arguments == 'fullScreen') {
+          fullScreen = true;
+        }
+        if (call.method == 'pickRingtone') custom = true;
+        if (call.method == 'resetRingtone') custom = false;
+        return {
+          ...permissions,
+          'fullScreen': fullScreen,
+          'customRingtone': custom,
+          'ringtone': custom ? '很长很长的自定义铃声文件名称用于测试窄屏幕.wav' : '系统默认铃声',
+        };
+      });
+      final r = Reminders(android: true);
+      final p = Planner(reminders: r)..put([alarm]);
+      r.start(p.reminderEntries);
+      await t.pumpWidget(Dayloom(p));
+      await t.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f.first);
+        await t.pumpAndSettle();
+        await t.tap(f.first);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.text('设置'));
+      await tap(find.text('允许锁屏全屏显示'));
+      expect(r.fullScreen, isTrue);
+      await tap(find.text('系统默认铃声'));
+      expect(r.customRingtone, isTrue);
+      await tap(find.byTooltip('恢复系统默认铃声'));
+      expect(r.customRingtone, isFalse);
+      await tap(find.text('10 分钟'));
+      await tap(find.text('30 分钟'));
+      expect(r.snoozeMinutes, 30);
+      expect(
+        calls.lastWhere((e) => e.method == 'replace').arguments.first['snooze'],
+        30,
+      );
+      await t.pumpWidget(const SizedBox());
+      p.dispose();
     },
   );
 

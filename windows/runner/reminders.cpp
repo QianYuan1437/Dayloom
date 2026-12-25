@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <NotificationActivationCallback.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
@@ -8,6 +9,8 @@
 #include <flutter/standard_method_codec.h>
 
 #include <algorithm>
+#include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -20,8 +23,8 @@ using flutter::EncodableValue;
 using namespace winrt::Windows::UI::Notifications;
 using winrt::Windows::Data::Xml::Dom::XmlDocument;
 
-// Match the installed start menu link. A stub CLSID enables retention in
-// Notification Center, while protocol activation handles clicks after exit.
+// Match the installed start menu link. Body clicks use the fixed protocol,
+// while snooze actions use the app-specific COM class.
 constexpr wchar_t kAppId[] = L"io.github.qianyuan1437.Dayloom";
 constexpr wchar_t kScheme[] = L"dayloom-reminder";
 constexpr wchar_t kActivator[] = L"{3033AA75-241E-4737-AC81-A86D155AE854}";
@@ -45,6 +48,7 @@ struct Identity {
   std::wstring command;
   std::wstring app_id = kAppId;
   std::wstring scheme = kScheme;
+  std::wstring activator = kActivator;
 
   Identity() {
     wchar_t path[32768]{};
@@ -61,6 +65,8 @@ struct Identity {
       const auto key = label(executable);
       app_id += L".Portable." + key;
       scheme += L"-" + key;
+      activator = L"{3033AA75-241E-4737-8" + key.substr(1, 3) + L"-" +
+                  key.substr(4) + L"}";
     }
   }
 };
@@ -90,7 +96,7 @@ void registerPortable(const Identity& id) {
   if (id.executable.empty()) throw winrt::hresult_error(E_FAIL);
   const auto key = L"AppUserModelId\\" + id.app_id;
   setVolatile(key, L"DisplayName", L"Dayloom");
-  setVolatile(key, L"CustomActivator", kActivator);
+  setVolatile(key, L"CustomActivator", id.activator);
   const auto folder = id.executable.substr(0, id.executable.find_last_of(L'\\'));
   setVolatile(key, L"IconUri",
               folder + L"\\data\\flutter_assets\\assets\\dayloom.png");
@@ -116,7 +122,88 @@ winrt::hstring plainText(const std::string& value) {
   return winrt::hstring(text);
 }
 
-ToastNotification buildToast(const Identity& app, const EncodableMap& data) {
+// Windows invokes INotificationActivationCallback in the running STA. Keeping
+// the COM server in-process avoids exposing a URL or command-line argument
+// carrying a calendar id. Portable copies use different class identifiers.
+struct Alarm {
+  std::wstring token;
+  std::string at;
+};
+
+struct AlarmActions : winrt::implements<AlarmActions, IClassFactory,
+    INotificationActivationCallback, winrt::non_agile> {
+  std::map<std::string, Alarm> active;
+  flutter::BinaryMessenger* messenger = nullptr;
+
+  HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid,
+                                           void** result) noexcept override {
+    if (!result) return E_POINTER;
+    *result = nullptr;
+    if (outer) return CLASS_E_NOAGGREGATION;
+    return QueryInterface(iid, result);
+  }
+  HRESULT STDMETHODCALLTYPE LockServer(BOOL) noexcept override { return S_OK; }
+
+  HRESULT STDMETHODCALLTYPE Activate(LPCWSTR app, LPCWSTR argument,
+      const NOTIFICATION_USER_INPUT_DATA*, ULONG) noexcept override {
+    if (!messenger || !app || identity().app_id != app || !argument) return S_OK;
+    try {
+      for (auto item = active.begin(); item != active.end(); ++item) {
+        if (item->second.token != argument) continue;
+        auto payload = std::make_unique<EncodableValue>(EncodableMap{
+            {EncodableValue("id"), EncodableValue(item->first)},
+            {EncodableValue("at"), EncodableValue(item->second.at)}});
+        active.erase(item);  // Consume before calling Flutter, including reentry.
+        flutter::MethodChannel<EncodableValue> channel(
+            messenger, "dayloom/reminders", &flutter::StandardMethodCodec::GetInstance());
+        channel.InvokeMethod("snooze", std::move(payload));
+        break;
+      }
+      return S_OK;
+    } catch (...) {
+      return E_FAIL;
+    }
+  }
+};
+
+struct Registration {
+  winrt::com_ptr<AlarmActions> actions = winrt::make_self<AlarmActions>();
+  DWORD cookie = 0;
+
+  ~Registration() {
+    actions->messenger = nullptr;
+    if (cookie) CoRevokeClassObject(cookie);
+  }
+
+  std::wstring newToken() {
+    if (!cookie) {
+      CLSID clsid{};
+      winrt::check_hresult(CLSIDFromString(identity().activator.c_str(), &clsid));
+      winrt::check_hresult(CoRegisterClassObject(
+          clsid, actions.as<IClassFactory>().get(), CLSCTX_LOCAL_SERVER,
+          REGCLS_MULTIPLEUSE, &cookie));
+    }
+    GUID nonce{};
+    winrt::check_hresult(CoCreateGuid(&nonce));
+    wchar_t text[39]{};
+    StringFromGUID2(nonce, text, ARRAYSIZE(text));
+    return std::wstring(L"snooze:") + text;
+  }
+};
+
+int snoozeMinutes(const EncodableMap& data) {
+  const auto it = data.find(EncodableValue("snooze"));
+  if (it != data.end()) {
+    const auto* minutes = std::get_if<int32_t>(&it->second);
+    if (minutes && (*minutes == 5 || *minutes == 15 || *minutes == 30)) {
+      return *minutes;
+    }
+  }
+  return 10;
+}
+
+ToastNotification buildToast(const Identity& app, const EncodableMap& data,
+                             const std::wstring& token) {
   const auto ring = field<bool>(data, "ring");
   std::wstring payload = L"<toast activationType=\"protocol\" launch=\"" +
                          app.scheme + L":open\"";
@@ -124,7 +211,13 @@ ToastNotification buildToast(const Identity& app, const EncodableMap& data) {
   payload += L"><visual><binding template=\"ToastGeneric\">"
              L"<text/><text/></binding></visual>";
   if (ring) {
-    payload += L"<actions><action activationType=\"system\" "
+    payload += L"<actions>";
+    if (!token.empty()) {
+      payload += L"<action activationType=\"foreground\" arguments=\"" + token +
+                 L"\" content=\"" + std::to_wstring(snoozeMinutes(data)) +
+                 L" \u5206\u949f\u540e\u63d0\u9192\"/>";
+    }
+    payload += L"<action activationType=\"system\" "
                L"arguments=\"dismiss\" content=\"\u505c\u6b62\"/></actions>"
                L"<audio src=\"ms-winsoundevent:Notification.Looping.Alarm\" "
                L"loop=\"true\"/>";
@@ -169,7 +262,9 @@ void SetNotificationIdentity() {
 void RegisterReminders(flutter::BinaryMessenger* messenger) {
   flutter::MethodChannel<EncodableValue> channel(
       messenger, "dayloom/reminders", &flutter::StandardMethodCodec::GetInstance());
-  channel.SetMethodCallHandler([](const auto& call, auto result) {
+  auto registration = std::make_shared<Registration>();
+  registration->actions->messenger = messenger;
+  channel.SetMethodCallHandler([registration](const auto& call, auto result) {
     try {
       const auto& app = identity();
       const auto& method = call.method_name();
@@ -188,14 +283,30 @@ void RegisterReminders(flutter::BinaryMessenger* messenger) {
         if (!args || !std::holds_alternative<EncodableMap>(*args)) {
           throw winrt::hresult_invalid_argument();
         }
+        const auto& data = std::get<EncodableMap>(*args);
+        const auto& id = field<std::string>(data, "id");
+        auto& active = registration->actions->active;
+        active.erase(id);
         if (enabled(notifier)) {
-          notifier.Show(buildToast(app, std::get<EncodableMap>(*args)));
+          Alarm alarm;
+          if (field<bool>(data, "ring")) {
+            try {
+              alarm.at = field<std::string>(data, "at");
+              if (!alarm.at.empty()) alarm.token = registration->newToken();
+            } catch (const winrt::hresult_error&) {
+              // Still ring with the system Stop button if COM is unavailable.
+            }
+          }
+          notifier.Show(buildToast(app, data, alarm.token));
+          if (!alarm.token.empty()) active.emplace(id, std::move(alarm));
         }
       } else if (method == "cancel") {
         if (!args || !std::holds_alternative<std::string>(*args)) {
           throw winrt::hresult_invalid_argument();
         }
-        const auto tag = label(winrt::to_hstring(std::get<std::string>(*args)));
+        const auto& id = std::get<std::string>(*args);
+        registration->actions->active.erase(id);
+        const auto tag = label(winrt::to_hstring(id));
         ToastNotificationManager::History().Remove(tag, kGroup, app.app_id);
       }
       result->Success(status(notifier));

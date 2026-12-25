@@ -8,6 +8,7 @@ import 'appearance.dart';
 import 'entry.dart';
 import 'planner.dart';
 import 'reminder_controls.dart';
+import 'reminders.dart';
 import 'oss.dart';
 import 'scroll.dart';
 import 'style.dart';
@@ -251,7 +252,67 @@ class Settings extends StatelessWidget {
           if (on) await p.reminders.request();
         },
       ),
-      ReminderAccess(p),
+      if (p.remindersOn) ...[
+        setting(
+          '稍后提醒间隔',
+          RoundedChoice<int>(
+            label: '稍后提醒间隔',
+            value: p.reminders.snoozeMinutes,
+            options: snoozeOptions,
+            onSelected: (v) => p.preferences(snoozeMinutes: v),
+          ),
+          width: compact ? 150 : 218,
+        ),
+        if (p.reminders.android)
+          setting(
+            '闹钟铃声',
+            ListenableBuilder(
+              listenable: p.reminders,
+              builder: (context, _) => Row(
+                children: [
+                  Expanded(
+                    child: Tooltip(
+                      message: p.reminders.ringtone,
+                      child: OutlinedButton(
+                        onPressed: p.reminders.pickRingtone,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.music_note_rounded,
+                              size: 17,
+                              color: c.green,
+                            ),
+                            gap(6),
+                            Expanded(
+                              child: Text(
+                                p.reminders.ringtone,
+                                style: type(14),
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right_rounded, size: 18),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (p.reminders.customRingtone)
+                    IconButton(
+                      onPressed: p.reminders.resetRingtone,
+                      tooltip: '恢复系统默认铃声',
+                      icon: const Icon(Icons.restore_rounded),
+                    ),
+                ],
+              ),
+            ),
+            width: compact ? 188 : 240,
+          ),
+        ReminderAccess(p),
+      ],
     ]);
     final cloud = section(Icons.cloud_outlined, '阿里云 OSS', [
       Row(

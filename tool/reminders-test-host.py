@@ -33,7 +33,10 @@ class Host(dbus.service.Object):
         if title == "notice":
             assert not actions and timeout == -1 and hints["urgency"] == 1
         else:
-            assert list(actions) == ["stop", "停止响铃"]
+            minutes = {"early": 5, "action": 30, "snooze": 15}.get(title, 10)
+            assert list(actions) == [
+                "snooze", f"稍后提醒（{minutes} 分钟）", "stop", "停止响铃"
+            ]
             assert hints["urgency"] == 2 and hints["suppress-sound"]
         self.received.append(str(title))
         number = len(self.received)
@@ -41,6 +44,12 @@ class Host(dbus.service.Object):
             GLib.timeout_add(80, self.ActionInvoked, number, "stop")
         if title == "dismiss":
             GLib.timeout_add(80, self.NotificationClosed, number, 2)
+        if title != "timeout":
+            # Stale and duplicate actions should be harmless. Only "snooze"
+            # has a current, actionable alarm at this point.
+            GLib.timeout_add(140, self.ActionInvoked, number, "snooze")
+        if title == "snooze":
+            GLib.timeout_add(200, self.ActionInvoked, number, "snooze")
         return number
 
     @dbus.service.method(SERVICE, in_signature="u")
@@ -58,6 +67,6 @@ child = subprocess.Popen([sys.argv[1]])
 GLib.timeout_add(50, lambda: True if child.poll() is None else loop.quit())
 loop.run()
 assert child.returncode == 0
-assert host.closed == {"notice", "action", "early", "timeout"}, host.closed
-assert host.received == ["notice", "early", "action", "dismiss", "timeout"]
-print("Notification delivery, pending cancellation, action, dismissal and timeout passed.")
+assert host.closed == {"notice", "action", "early", "timeout", "replace", "snooze"}, host.closed
+assert host.received == ["notice", "early", "action", "dismiss", "timeout", "replace", "snooze"]
+print("Notification delivery, cancellation, stop, dismissal, timeout and snooze passed.")
