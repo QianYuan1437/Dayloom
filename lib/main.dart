@@ -163,8 +163,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   void updateDay() {
     final now = dateOnly(DateTime.now());
+    if (now != today || (p.board.windows && p.board.error != null)) {
+      p.board.update(force: true);
+    }
     if (now != today) {
-      p.board.update();
       setState(() {
         if (day == today) {
           day = now;

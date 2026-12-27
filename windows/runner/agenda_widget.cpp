@@ -338,6 +338,18 @@ class Widget {
       if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
     }
     data_ = std::move(next);
+    // Use the actual height and DPI of the resized card. An ordinary refresh
+    // (including a sync echo or a theme change) preserves the user's page.
+    const auto* reveal = std::get_if<std::string>(&value(args, "revealId"));
+    if (hwnd_ && reveal) {
+      const auto& items = data_->items;
+      const auto found = std::find_if(items.begin(), items.end(),
+          [&](const Item& item) { return item.id == *reveal; });
+      if (found != items.end()) {
+        page_ = static_cast<int>(found - items.begin()) / layout().rows;
+        hover_ = kNone;
+      }
+    }
     if (!hwnd_) {
       if (!gdiplus_) {
         GdiplusStartupInput input;

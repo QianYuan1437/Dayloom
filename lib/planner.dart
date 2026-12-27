@@ -237,7 +237,7 @@ class Planner extends ChangeNotifier {
     _replace([..._items.values, ...changes]);
     _generation++;
     pending = true;
-    _save();
+    _save(editedId: changes.firstOrNull?.id);
     if (automatic && config != null) {
       _schedule();
     }
@@ -291,7 +291,7 @@ class Planner extends ChangeNotifier {
     }
   }
 
-  void _save() {
+  void _save({String? editedId}) {
     if (directory != null) {
       try {
         final body = jsonEncode({
@@ -330,7 +330,7 @@ class Planner extends ChangeNotifier {
     }
     if (storageError == null) {
       reminders.update(reminderEntries);
-      board.update();
+      board.update(editedId: editedId);
     }
     notifyListeners();
   }

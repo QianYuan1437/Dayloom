@@ -31,6 +31,11 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> pending = Future.value();
   bool _disposed = false;
   Object? _last;
+  int _revision = 0;
+  String? _editedId;
+  // Only compare against a snapshot acknowledged by the desktop window.
+  Map<String, int>? _displayed;
+  (DateTime, int)? _displayedRange;
 
   Map<String, Object> get settings => {
     if (windows) ...{
@@ -105,7 +110,10 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed) return null;
     Map<String, dynamic>? result;
     try {
-      result = await channel.invokeMapMethod<String, dynamic>(method, args);
+      final reply = channel.invokeMapMethod<String, dynamic>(method, args);
+      result = windows
+          ? await reply.timeout(const Duration(seconds: 2))
+          : await reply;
       if (_disposed) return null;
       pinned = result?['pinned'] as bool? ?? pinned;
       canRequestPin = result?['supported'] as bool? ?? canRequestPin;
@@ -170,10 +178,13 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) update(force: android);
+    if (state == AppLifecycleState.resumed ||
+        (windows && enabled && state == AppLifecycleState.hidden)) {
+      update(force: android || enabled);
+    }
   }
 
-  void update({bool force = false}) {
+  void update({bool force = false, String? editedId}) {
     final p = _planner;
     if (_disposed || p == null || p.storageError != null) return;
     final today = dateOnly(_now());
@@ -201,6 +212,13 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
     // Launchers can redraw after midnight without spinning up Flutter.
     // Keep a month plus a full seven-day view on Android only.
     final end = addDays(today, android ? 37 : days);
+    final visible = [
+      if (android || enabled)
+        for (final item in p.entries)
+          if (!item.done && !item.day.isBefore(today) && item.day.isBefore(end))
+            item,
+    ];
+    final range = (today, days);
     final payload = <String, Object>{
       ...settings,
       'enabled': android || enabled,
@@ -208,23 +226,59 @@ class TodoBoard extends ChangeNotifier with WidgetsBindingObserver {
       'dark': dark,
       'accent': palettes[p.accentIndex].$2.toARGB32(),
       'items': [
-        if (android || enabled)
-          for (final item in p.entries)
-            if (!item.done &&
-                !item.day.isBefore(today) &&
-                item.day.isBefore(end))
-              {
-                'id': item.id,
-                'modified': item.modified,
-                'title': item.title,
-                'time': item.allDay ? '全天' : clock(item.start),
-                'day': dayKey(item.day),
-                'color': accents[item.category].toARGB32(),
-              },
+        for (final item in visible)
+          {
+            'id': item.id,
+            'modified': item.modified,
+            'title': item.title,
+            'time': item.allDay ? '全天' : clock(item.start),
+            'day': dayKey(item.day),
+            'color': accents[item.category].toARGB32(),
+          },
       ],
     };
+    // Several local saves can share a clock tick. Preserve the actual edit
+    // through coalesced updates, even if a lifecycle refresh follows it.
+    if (windows && editedId != null) _editedId = editedId;
+    final revision = ++_revision;
     pending = pending.then((_) async {
-      await _call('update', payload);
+      if (_disposed) return;
+      if (android) {
+        await _call('update', payload);
+        return;
+      }
+      // Do not replay intermediate lists after rapid saves or a slow platform call.
+      if (revision != _revision) return;
+      final previous = _displayed;
+      if (previous != null && _displayedRange == range) {
+        Entry? newest;
+        for (final item in visible) {
+          if (previous[item.id] == item.modified) continue;
+          if (item.id == _editedId) {
+            newest = item;
+            break;
+          }
+          if (newest == null || item.modified > newest.modified) newest = item;
+        }
+        if (newest != null) payload['revealId'] = newest.id;
+      }
+      for (var attempt = 0; attempt < 2; attempt++) {
+        if (_disposed || revision != _revision) return;
+        final reply = await _call('update', payload);
+        if (_disposed) return;
+        if (reply?['pinned'] == payload['enabled']) {
+          _displayed = payload['enabled'] == true
+              ? {for (final item in visible) item.id: item.modified}
+              : null;
+          _displayedRange = range;
+          if (revision == _revision) _editedId = null;
+          return;
+        }
+        if (attempt == 0 && revision == _revision) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+      }
+      _last = null;
     });
   }
 

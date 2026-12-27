@@ -313,6 +313,127 @@ void main() {
     p.dispose();
   });
 
+  testWidgets('multiple saves from the Windows editor repaint a pinned card', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1080, 720);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final b = TodoBoard(platform: TargetPlatform.windows);
+    final p = Planner(board: b);
+    b.start(p);
+    b.configure(pin: true, percent: 20);
+    await t.pumpWidget(Dayloom(p));
+    await t.pumpAndSettle();
+    for (final title in ['周报', '整理资料', '订票']) {
+      await t.tap(find.text('新建日程'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).first, title);
+      await t.tap(find.widgetWithText(SwitchListTile, '全天'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('保存日程'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('保存日程'));
+      await t.pumpAndSettle();
+      final update = getUpdate();
+      final items = update['items'] as List;
+      expect(items, hasLength(p.entries.length));
+      expect(
+        items.singleWhere((e) => e['id'] == update['revealId'])['title'],
+        title,
+      );
+    }
+    expect(p.entries, hasLength(3));
+    await t.pumpWidget(const SizedBox());
+    p.dispose();
+  });
+
+  test(
+    'rapid saves reveal the most recent change, static refresh keeps page',
+    () async {
+      final b = board();
+      final p = Planner(board: b);
+      b.start(p);
+      b.configure(pin: true, percent: 0);
+      await b.pending;
+      calls.clear();
+      for (int i = 0; i < 8; i++) {
+        p.put([sample.change(id: 'id$i')]);
+      }
+      await b.pending;
+      expect(calls.length, 1);
+      expect(getUpdate()['items'], hasLength(8));
+      expect(getUpdate()['revealId'], 'id7');
+      b.didChangeAppLifecycleState(AppLifecycleState.hidden);
+      await b.pending;
+      expect(calls.length, 2);
+      expect(getUpdate().containsKey('revealId'), false);
+      p.put([sample.change(id: 'tomorrow', day: addDays(base, 1))]);
+      await b.pending;
+      expect(getUpdate()['revealId'], 'tomorrow');
+      p.put([sample.change(id: 'tomorrow', done: true)]);
+      await b.pending;
+      expect(getUpdate().containsKey('revealId'), false);
+      b.configure(range: 1);
+      await b.pending;
+      expect(getUpdate().containsKey('revealId'), false);
+      p.dispose();
+    },
+  );
+
+  test(
+    'Windows refresh recovers after a failed native draw without another edit',
+    () async {
+      final b = board();
+      final p = Planner(board: b);
+      b.start(p);
+      b.configure(pin: true);
+      await b.pending;
+      calls.clear();
+      messenger.setMockMethodCallHandler(TodoBoard.channel, (c) async {
+        calls.add(c);
+        if (calls.length == 1) throw PlatformException(code: 'widget');
+        return {'pinned': true};
+      });
+      p.put([sample]);
+      await b.pending;
+      expect(calls, hasLength(2));
+      expect(getUpdate()['revealId'], sample.id);
+      expect(b.error, isNull);
+      p.dispose();
+    },
+  );
+
+  test('stalled Windows draw cannot hold later saves indefinitely', () async {
+    final b = board();
+    final p = Planner(board: b);
+    b.start(p);
+    b.configure(pin: true);
+    await b.pending;
+    calls.clear();
+    final started = Completer<void>();
+    final blocked = Completer<void>();
+    messenger.setMockMethodCallHandler(TodoBoard.channel, (c) async {
+      calls.add(c);
+      if (calls.length == 1) {
+        started.complete();
+        await blocked.future;
+      }
+      return {'pinned': true};
+    });
+    p.put([sample]);
+    await started.future.timeout(const Duration(seconds: 1));
+    p.put([sample.change(id: 'added', modified: 2100000000000000)]);
+    await b.pending.timeout(const Duration(seconds: 4));
+    expect(getUpdate()['revealId'], 'added');
+    expect(getUpdate()['items'], hasLength(2));
+    blocked.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(b.error, isNull);
+    p.dispose();
+  });
+
   testWidgets('Windows title pin, add, open, unpin and restore on desktop', (
     t,
   ) async {
