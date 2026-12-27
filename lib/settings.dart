@@ -501,7 +501,7 @@ class Settings extends StatelessWidget {
       if (Desktop.supported)
         _SettingSwitch(
           title: '自动检查更新',
-          help: '启动时和运行期间每天检查 GitHub 正式版',
+          help: '启动时和运行期间每天检查正式版，GitHub 不可用时自动切换备用源',
           value: p.autoUpdate,
           onChanged: (v) => p.preferences(updates: v),
         ),
@@ -534,9 +534,18 @@ class Settings extends StatelessWidget {
                   r.error!,
                   style: TextStyle(color: c.colors.error),
                 ),
+              if (last != null &&
+                  r.error == null &&
+                  r.source != ReleaseSource.github)
+                Text(
+                  '备用源 · ${r.source!.label} · ${r.checkedTag}（可能有缓存）',
+                  style: type(13, color: c.muted),
+                ),
               if (r.available != null)
                 Text('发现新版本 ${r.available}', style: type(14, color: c.green))
-              else if (last != null && r.error == null)
+              else if (last != null &&
+                  r.error == null &&
+                  r.source == ReleaseSource.github)
                 Text(
                   '已是最新版本 · ${last.month}/${last.day} ${two(last.hour)}:${two(last.minute)}',
                   style: type(13, color: c.muted),
@@ -550,6 +559,11 @@ class Settings extends StatelessWidget {
                     onPressed: r.busy ? null : r.check,
                     icon: const Icon(Icons.refresh_rounded),
                     label: Text(r.busy ? '正在检查…' : '检查更新'),
+                  ),
+                  TextButton.icon(
+                    onPressed: r.busy ? null : () => r.check(backupOnly: true),
+                    icon: const Icon(Icons.alt_route_rounded, size: 18),
+                    label: const Text('备用源检查'),
                   ),
                   if (r.available != null || r.error != null)
                     TextButton(onPressed: r.open, child: const Text('打开发布页')),
